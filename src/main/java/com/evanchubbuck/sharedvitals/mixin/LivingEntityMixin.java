@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -54,17 +55,34 @@ public abstract class LivingEntityMixin {
         }
     }
 
-    @Inject(method = "onEffectUpdated(Lnet/minecraft/world/effect/MobEffectInstance;ZLnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
-    private void sharedVitals$effectUpdated(MobEffectInstance effect, boolean refreshAttributes, Entity source, CallbackInfo ci) {
+    @WrapMethod(method = "onEffectUpdated(Lnet/minecraft/world/effect/MobEffectInstance;ZLnet/minecraft/world/entity/Entity;)V")
+    private void sharedVitals$effectUpdated(MobEffectInstance effect, boolean refreshAttributes, Entity source,
+                                           Operation<Void> original) {
         if (refreshAttributes && (Object) this instanceof ServerPlayer player && player.connection != null) {
-            SharedVitalsState.get(player.level().getServer()).effectChanged(player, effect.getEffect());
+            var state = SharedVitalsState.get(player.level().getServer());
+            if (effect.getEffect().equals(MobEffects.ABSORPTION)) {
+                state.changeAbsorptionEffect(player, false, () -> original.call(effect, true, source));
+            } else {
+                original.call(effect, true, source);
+            }
+            state.effectChanged(player, effect.getEffect());
+        } else {
+            original.call(effect, refreshAttributes, source);
         }
     }
 
-    @Inject(method = "onEffectsRemoved(Ljava/util/Collection;)V", at = @At("RETURN"))
-    private void sharedVitals$effectsRemoved(Collection<MobEffectInstance> effects, CallbackInfo ci) {
+    @WrapMethod(method = "onEffectsRemoved(Ljava/util/Collection;)V")
+    private void sharedVitals$effectsRemoved(Collection<MobEffectInstance> effects, Operation<Void> original) {
         if ((Object) this instanceof ServerPlayer player && player.connection != null) {
-            for (var effect : effects) SharedVitalsState.get(player.level().getServer()).effectChanged(player, effect.getEffect());
+            var state = SharedVitalsState.get(player.level().getServer());
+            if (effects.stream().anyMatch(effect -> effect.getEffect().equals(MobEffects.ABSORPTION))) {
+                state.changeAbsorptionEffect(player, true, () -> original.call(effects));
+            } else {
+                original.call(effects);
+            }
+            for (var effect : effects) state.effectChanged(player, effect.getEffect());
+        } else {
+            original.call(effects);
         }
     }
 }

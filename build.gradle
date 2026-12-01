@@ -66,9 +66,14 @@ sourceSets {
 }
 
 // Optional compatibility run; the external mod is never bundled in Shared Vitals.
-if (providers.gradleProperty('linkedHardcoreJar').isPresent()) {
+def linkedHardcoreJar = providers.gradleProperty('linkedHardcoreJar')
+if (linkedHardcoreJar.isPresent()) {
+    def companion = file(linkedHardcoreJar.get())
+    if (!companion.isFile()) {
+        throw new GradleException("linkedHardcoreJar must point to an existing file: ${companion}")
+    }
     dependencies {
-        gametestRuntimeOnly files(providers.gradleProperty('linkedHardcoreJar').get())
+        gametestRuntimeOnly files(companion)
     }
 }
 
@@ -84,6 +89,7 @@ loom {
             source sourceSets.gametest
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest-results.xml"
+            if (linkedHardcoreJar.isPresent()) vmArg '-Dsharedvitals.gametest.requireLinkedHardcore=true'
             runDir project.relativePath(layout.buildDirectory.dir('gametest').get().asFile)
         }
     }

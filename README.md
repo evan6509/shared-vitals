@@ -16,13 +16,9 @@ is still needed; the behavior below describes this branch, including changes sin
 
 ## Download
 
-The latest public release is [v0.1.3](https://github.com/evan6509/shared-vitals/releases/tag/v0.1.3),
-published **2026-10-16** and verified on **2026-10-24**. Download the
-[mod JAR](https://github.com/evan6509/shared-vitals/releases/download/v0.1.3/shared-vitals-0.1.3%2Bmc26.2.jar),
-[changelog](https://github.com/evan6509/shared-vitals/releases/download/v0.1.3/CHANGELOG.md),
-and [SHA256SUMS](https://github.com/evan6509/shared-vitals/releases/download/v0.1.3/SHA256SUMS).
-Use the release JAR for v0.1.3; the current `codex/development` branch may
-contain later changes.
+Open [GitHub Releases](https://github.com/evan6509/shared-vitals/releases) and
+choose the `+mc26.2.jar` or `+mc26.3.jar` asset that matches your exact Minecraft
+version. Each release includes `CHANGELOG.md` and `SHA256SUMS`.
 
 ## Gameplay
 
@@ -120,6 +116,12 @@ required. The companion currently targets Minecraft 26.2 and requires Fabric API
 both mods; Shared Vitals' standalone **0.154.2+26.2** pin is insufficient for the
 companion. Linked Hardcore compatibility on Minecraft 26.3 is unverified.
 
+To reuse a backend as standalone after a linked run has ended, stop it, set
+`linkedHardcore` to `false` in `config/shared-vitals.json`, and start the backend
+without the companion. Run `/sharedvitals recoverstandalone` as an operator to
+start a fresh shared pool in the existing world. Switch players who should
+rejoin to survival or adventure.
+
 Sharing is local to each backend. This mode supports Linked Hardcore's group
 handoff between backends; it does not synchronize individual health/hunger
 changes between separate, simultaneously active servers.
@@ -150,14 +152,15 @@ Velocity handoff, or a world-reset deployment; those need manual validation.
 
 Work on `codex/development`. Merge into `main` when you want a release.
 Pushes to `codex/development` and pull requests targeting it or `main` run
-Python release-tool tests, a 26.2 build, headless 26.2 GameTests, and JAR verification.
-The release workflow also targets 26.2. The 26.3 target can be built locally.
+Python release-tool tests, wrapper builds, headless standalone GameTests, and JAR
+verification for both 26.2 and 26.3.
 
 Every push to `main` triggers the release workflow, including direct commits and
-merges. After checks pass, it creates a draft GitHub Release, uploads the mod JAR,
-`CHANGELOG.md`, and `SHA256SUMS`, downloads and verifies the assets, then publishes.
+merges. After both targets pass, it creates a draft GitHub Release, uploads both
+mod JARs, `CHANGELOG.md`, and `SHA256SUMS`, downloads and verifies the assets,
+then publishes.
 A failed upload or verification leaves a draft for retry. Versions are
-`0.1.<release workflow run number>`; reruns retain the same version. The workflow
+`0.1.<release workflow run number>`. Reruns retain the same version. The workflow
 does not commit version bumps or changelogs back to the repository.
 
 See [the development guide](docs/DEVELOPMENT.md) for branch and release details.

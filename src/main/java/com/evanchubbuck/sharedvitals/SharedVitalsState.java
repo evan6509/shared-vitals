@@ -48,6 +48,7 @@ public final class SharedVitalsState extends SavedData {
     private float absorption;
     private MobEffectInstance absorptionEffect;
     private boolean applyingAbsorption;
+    private boolean changingAbsorptionEffect;
     private final SharedEffects effects;
     private static final Identifier ABSORPTION_CAPACITY = Identifier.fromNamespaceAndPath(SharedVitalsMod.MOD_ID, "absorption_capacity");
     // Runtime membership is deliberately not saved. Identity checks exclude player construction/loading.
@@ -114,7 +115,13 @@ public final class SharedVitalsState extends SavedData {
             applyingAbsorption = true;
             try {
                 effects.join(player);
-                applyAbsorptionAmount(player);
+                float supported = prepareAbsorptionCapacity(player, absorption);
+                if (supported < absorption) {
+                    absorption = supported;
+                    applySharedAbsorption();
+                } else {
+                    player.setAbsorptionAmount(absorption);
+                }
             } finally {
                 applyingAbsorption = false;
             }
@@ -159,23 +166,57 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public void absorptionChanged(ServerPlayer player) {
-        if (applyingAbsorption || effects.applying() || waitingForTransfer || health <= 0 || !contains(player)) return;
+        if (!acceptsSharedChanges(player)) return;
         absorption = player.getAbsorptionAmount();
         absorptionEffect = effects.get(MobEffects.ABSORPTION);
-        publishAbsorption(player);
+        publishAbsorption();
     }
 
     public void effectChanged(ServerPlayer player, Holder<MobEffect> type) {
-        if (applyingAbsorption || effects.applying() || waitingForTransfer || health <= 0 || !contains(player)) return;
+        if (!acceptsSharedChanges(player)) return;
         effects.changed(player, type, members.values());
         if (type.equals(MobEffects.ABSORPTION)) {
             absorptionEffect = effects.get(type);
-            // Vanilla already clamps to the capacity left after removing the effect.
-            // A base attribute or direct grant can still support golden hearts.
             absorption = player.getAbsorptionAmount();
-            publishAbsorption(player);
+            publishAbsorption();
         }
         setDirty();
+    }
+
+    private boolean acceptsSharedChanges(ServerPlayer player) {
+        return !applyingAbsorption && !changingAbsorptionEffect && !effects.applying()
+                && !waitingForTransfer && health > 0 && contains(player);
+    }
+
+    public void changeAbsorptionEffect(ServerPlayer player, boolean removing, Runnable change) {
+        if (!acceptsSharedChanges(player)) {
+            change.run();
+            return;
+        }
+        var capacity = player.getAttribute(Attributes.MAX_ABSORPTION);
+        var bonus = capacity.getModifier(ABSORPTION_CAPACITY);
+        // The same vanilla callback can clamp health when it removes multiple effects.
+        changingAbsorptionEffect = true;
+        try {
+            float previousCapacity = player.getMaxAbsorption();
+            if (bonus != null && !removing) {
+                capacity.removeModifier(bonus);
+                previousCapacity = player.getMaxAbsorption();
+                capacity.addTransientModifier(bonus);
+            }
+            change.run();
+            if (bonus != null) {
+                capacity.removeModifier(bonus);
+                if (!removing && player.getMaxAbsorption() >= previousCapacity) {
+                    capacity.addTransientModifier(bonus);
+                } else {
+                    // A temporary shared bonus cannot keep hearts after the effect loses capacity.
+                    player.setAbsorptionAmount(player.getAbsorptionAmount());
+                }
+            }
+        } finally {
+            changingAbsorptionEffect = false;
+        }
     }
 
     public boolean isSharedEffect(ServerPlayer player, MobEffectInstance effect) {
@@ -186,25 +227,37 @@ public final class SharedVitalsState extends SavedData {
         return isFoodLeader(player) && effects.claimTick(effect);
     }
 
-    private void publishAbsorption(ServerPlayer player) {
+    private void publishAbsorption() {
         applyingAbsorption = true;
         try {
-            for (var member : members.values()) {
-                if (!contains(member) || !member.isAlive()) continue;
-                applyAbsorptionAmount(member);
-            }
+            applySharedAbsorption();
         } finally {
             applyingAbsorption = false;
         }
         setDirty();
     }
 
-    private void applyAbsorptionAmount(ServerPlayer player) {
+    private void applySharedAbsorption() {
+        var living = members.values().stream().filter(member -> contains(member) && member.isAlive()).toList();
+        float requested;
+        do {
+            requested = absorption;
+            for (var member : living) {
+                absorption = Math.min(absorption, prepareAbsorptionCapacity(member, requested));
+            }
+            // A failed bonus falls back to a member's vanilla cap. Refit temporary bonuses
+            // to the reduced pool before assigning any hearts.
+        } while (absorption < requested);
+        for (var member : living) member.setAbsorptionAmount(absorption);
+    }
+
+    private float prepareAbsorptionCapacity(ServerPlayer player, float amount) {
         var capacity = player.getAttribute(Attributes.MAX_ABSORPTION);
         capacity.removeModifier(ABSORPTION_CAPACITY);
         // Direct absorption grants can have no effect on teammates to supply capacity.
         // A transient modifier preserves their normal base attribute and effect modifiers.
-        if (capacity.getValue() < absorption) {
+        float personalCapacity = player.getMaxAbsorption();
+        if (personalCapacity < amount) {
             double base = capacity.getBaseValue();
             double baseMultiplier = 1;
             double totalMultiplier = 1;
@@ -216,10 +269,16 @@ public final class SharedVitalsState extends SavedData {
                 }
             }
             // Vanilla also multiplies ADD_VALUE modifiers; solve for the unscaled bonus.
-            capacity.addTransientModifier(new AttributeModifier(ABSORPTION_CAPACITY,
-                    absorption / (baseMultiplier * totalMultiplier) - base, AttributeModifier.Operation.ADD_VALUE));
+            double scale = baseMultiplier * totalMultiplier;
+            double bonus = amount / scale - base;
+            if (Double.isFinite(scale) && Double.isFinite(bonus)) {
+                capacity.addTransientModifier(new AttributeModifier(ABSORPTION_CAPACITY,
+                        bonus, AttributeModifier.Operation.ADD_VALUE));
+                if (player.getMaxAbsorption() >= amount) return amount;
+                capacity.removeModifier(ABSORPTION_CAPACITY);
+            }
         }
-        player.setAbsorptionAmount(absorption);
+        return personalCapacity;
     }
 
     public void captureAbsorptionEffect() {
@@ -313,15 +372,19 @@ public final class SharedVitalsState extends SavedData {
         }
         if (!alive && initialized && health <= 0) {
             // The first respawn opens the next life; later respawns join its current pool.
-            health = newPlayer.getMaxHealth();
-            absorption = 0;
-            absorptionEffect = null;
-            effects.clear();
-            food = new FoodData();
-            lastFoodTick = Integer.MIN_VALUE;
-            for (var member : members.values()) ((PlayerAccessor) member).sharedVitals$setFoodData(food);
+            resetPool(newPlayer.getMaxHealth());
         }
         join(newPlayer);
+    }
+
+    private void resetPool(float newHealth) {
+        health = newHealth;
+        absorption = 0;
+        absorptionEffect = null;
+        effects.clear();
+        food = new FoodData();
+        lastFoodTick = Integer.MIN_VALUE;
+        for (var member : members.values()) ((PlayerAccessor) member).sharedVitals$setFoodData(food);
     }
 
     public boolean isFoodLeader(ServerPlayer player) {
@@ -341,6 +404,10 @@ public final class SharedVitalsState extends SavedData {
         return true;
     }
 
+    public boolean needsFoodHealing(FoodData data, boolean individuallyHurt) {
+        return data == food ? health > 0 && health < maximumHealth() : individuallyHurt;
+    }
+
     public boolean allowPeacefulRegeneration(ServerPlayer player) {
         if (!contains(player)) return true;
         if (!isFoodLeader(player)) return false;
@@ -352,6 +419,14 @@ public final class SharedVitalsState extends SavedData {
 
     public boolean waitingForTransfer() {
         return waitingForTransfer;
+    }
+
+    void recoverStandalone() {
+        waitingForTransfer = false;
+        initialized = true;
+        absorptionInitialized = true;
+        resetPool(20F);
+        setDirty();
     }
 
     public void prepareLinkedTransfer(MinecraftServer server) {

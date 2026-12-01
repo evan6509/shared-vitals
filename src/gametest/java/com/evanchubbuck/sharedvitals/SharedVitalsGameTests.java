@@ -12,6 +12,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
@@ -47,6 +48,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 
@@ -437,6 +439,33 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
+    public void zeroAbsorptionCapacityLimitsGrantsAndLateJoins(GameTestHelper helper) {
+        var modifier = new AttributeModifier(Identifier.fromNamespaceAndPath("shared_vitals_tests", "zero_capacity"),
+                -1D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        for (boolean lateJoin : List.of(false, true)) {
+            try (var f = new Fixture(helper)) {
+                var a = f.player();
+                a.getAttribute(Attributes.MAX_ABSORPTION).setBaseValue(20);
+                if (lateJoin) {
+                    a.setAbsorptionAmount(8);
+                    helper.assertValueEqual(a.getAbsorptionAmount(), 8F, "The pool has absorption before the capped player joins");
+                }
+                var b = f.player(player -> player.getAttribute(Attributes.MAX_ABSORPTION).addTransientModifier(modifier));
+                if (!lateJoin) a.setAbsorptionAmount(8);
+                var capacity = b.getAttribute(Attributes.MAX_ABSORPTION);
+                helper.assertValueEqual(a.getAbsorptionAmount(), 0F, "The pool respects both members' effective capacity");
+                helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Both players have the same absorption");
+                helper.assertTrue(capacity.getModifier(modifier.id()) == modifier, "The personal multiplier is preserved");
+                helper.assertValueEqual(capacity.getModifiers().size(), 1, "No unusable shared bonus is retained");
+                helper.assertTrue(b.hurtServer(b.level(), b.damageSources().generic(), 2), "The capped member can be hit");
+                helper.assertValueEqual(a.getHealth(), 18F, "The hit is applied once to shared health");
+                helper.assertValueEqual(b.getHealth(), 18F, "The capped member keeps the same health");
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void legacyWorldSeedsAbsorptionFromExistingPlayer(GameTestHelper helper) {
         try (var f = new Fixture(helper)) {
             var a = f.player();
@@ -662,6 +691,50 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
+    public void milkClearsSharedHealthBoostBeforeTheNextHit(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            b.getAttribute(Attributes.MAX_HEALTH).setBaseValue(40);
+            a.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 200));
+            a.heal(4);
+            a.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 200));
+            helper.assertValueEqual(b.getHealth(), 24F, "Both players share the increased health before drinking milk");
+            helper.assertValueEqual(b.getAbsorptionAmount(), 4F, "Both players have absorption before drinking milk");
+
+            new ItemStack(Items.MILK_BUCKET).finishUsingItem(a.level(), a);
+            helper.assertValueEqual(a.getHealth(), 20F, "Vanilla clamps the milk drinker's health");
+            helper.assertValueEqual(b.getHealth(), 20F, "The same callback clamps the group before the next tick");
+            helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Milk also clears the shared absorption");
+            helper.assertTrue(b.hurtServer(b.level(), b.damageSources().generic(), 1), "The next hit lands");
+            helper.assertValueEqual(a.getHealth(), 19F, "The hit reduces the already clamped pool");
+            helper.assertValueEqual(b.getHealth(), 19F, "Both players have the same remaining health");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void timedAbsorptionExpiresWithCappedTickLeader(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var leader = f.player();
+            var teammate = f.player();
+            var modifier = new AttributeModifier(Identifier.fromNamespaceAndPath("shared_vitals_tests", "half_capacity"),
+                    -0.5D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            leader.getAttribute(Attributes.MAX_ABSORPTION).addTransientModifier(modifier);
+            teammate.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 1));
+            helper.assertValueEqual(leader.getAbsorptionAmount(), 4F, "Temporary capacity supports active shared absorption");
+            leader.doTick();
+            for (var player : List.of(leader, teammate)) {
+                helper.assertFalse(player.hasEffect(MobEffects.ABSORPTION), "The timed effect expires for everyone");
+                helper.assertValueEqual(player.getAbsorptionAmount(), 0F, "Expired absorption cannot become a lasting grant");
+                helper.assertValueEqual(player.getMaxAbsorption(), 0F, "Temporary capacity expires with the effect");
+            }
+            helper.assertValueEqual(f.player().getAbsorptionAmount(), 0F, "A late join does not recover expired absorption");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void timedAbsorptionRemovalPreservesRemainingDirectCapacity(GameTestHelper helper) {
         for (var removal : List.of("remove", "milk", "expire")) {
             for (double baseCapacity : List.of(20D, 2D)) {
@@ -739,6 +812,33 @@ public final class SharedVitalsGameTests {
             b.getFoodData().tick(b);
             helper.assertValueEqual(a.getHealth(), 19F, "Starvation removes one point from the pool");
             helper.assertValueEqual(b.getHealth(), 19F, "Starvation reaches the group");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void naturalRegenerationUsesSharedHealthCap(GameTestHelper helper) {
+        for (int foodLevel : List.of(18, 20)) {
+            for (float health : List.of(10F, 8F)) {
+                try (var f = new Fixture(helper)) {
+                    var leader = f.player();
+                    var teammate = f.player();
+                    teammate.getAttribute(Attributes.MAX_HEALTH).setBaseValue(10);
+                    leader.setHealth(health);
+                    var food = leader.getFoodData();
+                    food.setFoodLevel(foodLevel);
+                    food.setSaturation(foodLevel == 20 ? 5F : 0F);
+                    ((FoodDataAccessor) food).sharedVitals$setTimer(foodLevel == 20 ? 9 : 79);
+                    food.tick(leader);
+                    float exhaustion = FoodSnapshot.capture(food).exhaustion();
+                    if (health == 10F) {
+                        helper.assertValueEqual(exhaustion, 0F, "Full shared health costs no regeneration exhaustion");
+                    } else {
+                        helper.assertTrue(exhaustion > 0F && leader.getHealth() > health, "Natural regeneration works below the cap");
+                    }
+                    helper.assertValueEqual(teammate.getHealth(), leader.getHealth(), "Healing remains shared");
+                }
+            }
         }
         helper.succeed();
     }
@@ -1056,8 +1156,16 @@ public final class SharedVitalsGameTests {
             helper.assertTrue(replacement.isAlive() && replacement.isSpectator(), "Proxy respawn does not reopen the source world");
             var late = f.player();
             helper.assertTrue(late.isAlive() && late.isSpectator(), "Late source arrivals wait without another death");
-            late.setGameMode(GameType.SURVIVAL);
-            helper.assertTrue(late.isSpectator(), "Linked Hardcore's survival-on-join cannot reopen an ended source");
+            f.takePackets(late);
+            for (var mode : List.of(GameType.SURVIVAL, GameType.ADVENTURE)) {
+                late.setGameMode(mode);
+                helper.assertTrue(late.isSpectator(), "A survival or adventure request cannot reopen an ended source");
+                helper.assertFalse(f.takePackets(late).stream().anyMatch(packet ->
+                                packet instanceof ClientboundGameEventPacket event
+                                        && event.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE
+                                        && event.getParam() != GameType.SPECTATOR.getId()),
+                        "The client receives no conflicting game mode");
+            }
             f.state.tick(f.server);
             helper.assertTrue(f.state.waitingForTransfer(), "Tick and respawn leave the pending transfer intact");
             helper.assertValueEqual(DEATHS.get(late.getUUID()), 0, "Late arrivals do not inflate death totals");
@@ -1086,6 +1194,37 @@ public final class SharedVitalsGameTests {
             helper.assertFalse(SharedVitalsState.get(f.server).waitingForTransfer(), "A fresh world opens the next run");
             helper.assertValueEqual(fresh.getHealth(), 20F, "Fresh world starts at full health");
             helper.assertValueEqual(fresh.getFoodData().getFoodLevel(), 20, "Fresh world starts at full food");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void endedLinkedWorldRequiresExplicitStandaloneRecovery(GameTestHelper helper) throws Exception {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            a.getFoodData().setFoodLevel(8);
+            f.linkedMode(true);
+            f.state.prepareLinkedTransfer(f.server);
+            f.expectCommandFailure(a, "sharedvitals recoverstandalone", true);
+
+            var encoded = SharedVitalsState.CODEC.encodeStart(JsonOps.INSTANCE, f.state).getOrThrow();
+            var restored = SharedVitalsState.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+            f.linkedMode(false);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, restored);
+            var late = f.player();
+            helper.assertTrue(restored.waitingForTransfer() && late.isSpectator(), "Disabling integration preserves the ended world latch");
+            f.expectCommandFailure(late, "sharedvitals recoverstandalone", false);
+            helper.assertValueEqual(f.command(late, "sharedvitals recoverstandalone", true), 1, "An operator can reopen a disabled backend");
+            late.setGameMode(GameType.SURVIVAL);
+            helper.assertTrue(restored.contains(late), "The player can rejoin in survival after recovery");
+            helper.assertValueEqual(late.getHealth(), 20F, "Recovered standalone health starts full");
+            helper.assertValueEqual(late.getFoodData().getFoodLevel(), 20, "Recovered standalone food starts full");
+            late.setHealth(17F);
+            f.expectCommandFailure(late, "sharedvitals recoverstandalone", true);
+            helper.assertValueEqual(late.getHealth(), 17F, "The command cannot reset an active pool");
+            var saved = SharedVitalsState.CODEC.encodeStart(JsonOps.INSTANCE, restored).getOrThrow();
+            helper.assertFalse(SharedVitalsState.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow().waitingForTransfer(),
+                    "The recovered world saves without the transfer latch");
         }
         helper.succeed();
     }
@@ -1201,8 +1340,8 @@ public final class SharedVitalsGameTests {
 
     @GameTest
     public void actualLinkedHardcoreWaitAndCountdownAreCompatible(GameTestHelper helper) throws Exception {
-        if (!SharedVitalsSettings.linkedHardcoreInstalled()) {
-            helper.succeed(); // Enable the optional external-JAR run for this compatibility case.
+        if (!companionAvailable(helper)) {
+            helper.succeed();
             return;
         }
         try (var f = new Fixture(helper)) {
@@ -1243,7 +1382,7 @@ public final class SharedVitalsGameTests {
 
     @GameTest
     public void actualLinkedWaitRespawnsVictimWithoutReopeningRun(GameTestHelper helper) throws Exception {
-        if (!SharedVitalsSettings.linkedHardcoreInstalled()) {
+        if (!companionAvailable(helper)) {
             helper.succeed();
             return;
         }
@@ -1269,6 +1408,14 @@ public final class SharedVitalsGameTests {
         helper.succeed();
     }
 
+    private static boolean companionAvailable(GameTestHelper helper) {
+        boolean loaded = SharedVitalsSettings.linkedHardcoreInstalled();
+        if (Boolean.getBoolean("sharedvitals.gametest.requireLinkedHardcore")) {
+            helper.assertTrue(loaded, "The requested Linked Hardcore mod did not load");
+        }
+        return loaded;
+    }
+
     private static final class Fixture implements AutoCloseable {
         final GameTestHelper helper;
         final MinecraftServer server;
@@ -1292,11 +1439,16 @@ public final class SharedVitalsGameTests {
         }
 
         ServerPlayer player() {
+            return player(player -> {});
+        }
+
+        ServerPlayer player(Consumer<ServerPlayer> beforeJoin) {
             // Vanilla's deprecated helper hardcodes creative mode, even after setGameMode.
             // Use actual ServerPlayer instances and normal login/respawn events instead.
             var profile = new GameProfile(UUID.randomUUID(), "vitals" + players.size());
             var cookie = CommonListenerCookie.createInitial(profile, false);
             var player = new ServerPlayer(server, helper.getLevel(), profile, ClientInformation.createDefault());
+            beforeJoin.accept(player);
             var connection = new Connection(PacketFlow.SERVERBOUND);
             channels.add(new EmbeddedChannel(connection));
             server.getPlayerList().placeNewPlayer(connection, player, cookie);

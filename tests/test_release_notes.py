@@ -38,6 +38,10 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("- Create project", output)
         self.assertIn("Initial release.", output)
 
+    def test_release_header_lists_selected_minecraft_targets(self):
+        output = release_notes.notes("0.1.1", "owner/shared-vitals", self.first, minecraft_targets=("26.2", "26.3"))
+        self.assertIn("Minecraft 26.2 and 26.3 · Fabric · Java 25", output)
+
     def test_release_range_and_target_are_exact(self):
         target = self.commit("Share player hunger")
         self.commit("Later unreleased work")

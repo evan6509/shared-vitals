@@ -16,9 +16,11 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: write
+    env:
+      MINECRAFT_TARGETS: '26.2 26.3'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,25 +39,40 @@ jobs:
         run: echo "SHARED_VITALS_VERSION=0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
       - name: Check release notes
         run: python3 -m unittest discover -s tests -v
-      - name: Build mod
-        run: ./gradlew --no-daemon clean build
-      - name: Test gameplay on a headless server
-        run: ./gradlew --no-daemon runGametest
-      - name: Verify mod JAR
+      - name: Build, test and stage both mod JARs
         shell: bash
         run: |
-          python3 scripts/verify_jar.py \
-            "build/libs/shared-vitals-${SHARED_VITALS_VERSION}+mc26.2.jar" \
-            "${SHARED_VITALS_VERSION}+mc26.2"
-      - name: Prepare assets and changelog
+          set -euo pipefail
+          mkdir -p dist
+          read -r -a targets <<< "$MINECRAFT_TARGETS"
+          for minecraft in "${targets[@]}"; do
+            build_dir=build
+            if [[ "$minecraft" == '26.3' ]]; then
+              build_dir=out/mc26.3
+            fi
+            ./gradlew --no-daemon -Pminecraft_version="$minecraft" clean build
+            rm -f "$build_dir/gametest-results.xml"
+            ./gradlew --no-daemon -Pminecraft_version="$minecraft" runGametest
+            python3 scripts/verify_gametest_report.py "$build_dir/gametest-results.xml"
+            version="${SHARED_VITALS_VERSION}+mc${minecraft}"
+            jar="$build_dir/libs/shared-vitals-$version.jar"
+            python3 scripts/verify_jar.py "$jar" "$version"
+            cp "$jar" dist/
+          done
+      - name: Prepare changelog and asset checksums
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cp "build/libs/shared-vitals-${SHARED_VITALS_VERSION}+mc26.2.jar" dist/
+          read -r -a targets <<< "$MINECRAFT_TARGETS"
+          note_targets=()
+          jars=()
+          for minecraft in "${targets[@]}"; do
+            note_targets+=(--minecraft-target "$minecraft")
+            jars+=("shared-vitals-${SHARED_VITALS_VERSION}+mc${minecraft}.jar")
+          done
           gh api --paginate "repos/${GH_REPO}/releases" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
             > "$RUNNER_TEMP/published-tags"
@@ -69,8 +86,8 @@ jobs:
             fi
           done < "$RUNNER_TEMP/published-tags"
           python3 scripts/release_notes.py "$SHARED_VITALS_VERSION" "$GH_REPO" \
-            "$GITHUB_SHA" "$previous_tag" > dist/CHANGELOG.md
-          (cd dist && sha256sum ./*.jar CHANGELOG.md > SHA256SUMS)
+            "$GITHUB_SHA" "$previous_tag" "${note_targets[@]}" > dist/CHANGELOG.md
+          (cd dist && sha256sum "${jars[@]}" CHANGELOG.md > SHA256SUMS)
       - name: Publish verified release
         shell: bash
         env:
@@ -81,15 +98,22 @@ jobs:
           tag="v${SHARED_VITALS_VERSION}"
           # Fetch errors fail the step instead of masquerading as a missing release.
           gh api --paginate "repos/${GH_REPO}/releases" \
-            --jq ".[] | select(.tag_name == \"${tag}\") | .draft" \
+            --jq ".[] | select(.tag_name == \"${tag}\") | [.draft, .target_commitish] | @tsv" \
             > "$RUNNER_TEMP/existing-release"
-          state=$(cat "$RUNNER_TEMP/existing-release")
+          state=''
+          draft_target=''
+          if [[ -s "$RUNNER_TEMP/existing-release" ]]; then
+            IFS=$'\t' read -r state draft_target < "$RUNNER_TEMP/existing-release"
+          fi
           if [[ "$state" == 'false' ]]; then
             echo "Release $tag is already published; leaving it unchanged."
             exit 0
           fi
           if git show-ref --verify --quiet "refs/tags/$tag"; then
             test "$(git rev-list -n 1 "$tag")" = "$GITHUB_SHA"
+          elif [[ "$state" == 'true' && "$draft_target" != "$GITHUB_SHA" ]]; then
+            echo "Release draft $tag targets '$draft_target', expected $GITHUB_SHA." >&2
+            exit 1
           fi
           if [[ "$state" != 'true' ]]; then
             gh release create "$tag" --target "$GITHUB_SHA" --draft \
