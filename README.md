@@ -1,6 +1,6 @@
 # Shared Vitals
 
-A server-side Fabric mod for Minecraft 26.2 where survival and adventure players
+A server-side Fabric mod for Minecraft 26.2 and 26.3 where survival and adventure players
 share health, hunger, absorption hearts, status effects, and death across every dimension.
 
 **Status:** active development on `codex/development`. Multiplayer client playtesting
@@ -9,10 +9,10 @@ is still needed; the behavior below describes this branch, including changes sin
 - Mod name: **Shared Vitals**
 - GitHub repository: [shared-vitals](https://github.com/evan6509/shared-vitals)
 - Mod ID: `shared_vitals`
-- Requirements: Minecraft **26.2**, Java **25**, Fabric Loader **0.19.3+**,
-  and Fabric API **0.154.2+26.2** (the standalone build pin).
-  Linked Hardcore requires the newer API described below.
-- Minecraft 26.3 is not a supported build target.
+- Java **25** is required for both targets. Use the mod JAR for your exact Minecraft version.
+- Standalone **26.2** uses Fabric Loader **0.19.3+** and Fabric API **0.154.2+26.2** as its build pin.
+- Standalone **26.3** uses Fabric Loader **0.19.5+** and Fabric API **0.165.0+26.3** as its build pin.
+  The 26.3 port has compile and JAR verification. In-game validation is pending.
 
 ## Download
 
@@ -118,7 +118,7 @@ that mod was removed. Your existing Linked Hardcore backend/proxy setup is still
 required. The companion currently targets Minecraft 26.2 and requires Fabric API
 **0.156.0+26.2 or later for Minecraft 26.2**. Install an API version satisfying
 both mods; Shared Vitals' standalone **0.154.2+26.2** pin is insufficient for the
-companion. This integration does not establish support for newer Minecraft versions.
+companion. Linked Hardcore compatibility on Minecraft 26.3 is unverified.
 
 Sharing is local to each backend. This mode supports Linked Hardcore's group
 handoff between backends; it does not synchronize individual health/hunger
@@ -129,13 +129,15 @@ changes between separate, simultaneously active servers.
 Use JDK 25 and the included Gradle wrapper (Gradle 9.6.1).
 
 ```sh
-./gradlew build
+./gradlew --max-workers=2 build
+./gradlew --max-workers=2 -Pminecraft_version=26.3 build
 ```
 
-On Windows, use `gradlew.bat build`. The installable JAR is
-`build/libs/shared-vitals-0.1.0+mc26.2.jar` by default; the `-sources.jar` is for
+On Windows, use `gradlew.bat` with the same arguments. The installable JARs are
+`build/libs/shared-vitals-0.1.0+mc26.2.jar` and
+`out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar`. The `-sources.jar` files are for
 development. `SHARED_VITALS_VERSION` overrides the local `0.1.0` version during
-release builds. The local default is not the latest published release version.
+release builds.
 
 The repository includes headless GameTests and Python release-tool tests. See
 [the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
@@ -148,8 +150,8 @@ Velocity handoff, or a world-reset deployment; those need manual validation.
 
 Work on `codex/development`. Merge into `main` when you want a release.
 Pushes to `codex/development` and pull requests targeting it or `main` run
-Python release-tool tests, a build, headless GameTests, and JAR verification.
-The CI workflow does not upload downloadable mod artifacts.
+Python release-tool tests, a 26.2 build, headless 26.2 GameTests, and JAR verification.
+The release workflow also targets 26.2. The 26.3 target can be built locally.
 
 Every push to `main` triggers the release workflow, including direct commits and
 merges. After checks pass, it creates a draft GitHub Release, uploads the mod JAR,

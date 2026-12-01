@@ -18,7 +18,7 @@ import java.util.Collection;
 
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
-    @WrapMethod(method = "hurtServer")
+    @WrapMethod(method = "hurtServer(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/damagesource/DamageSource;F)Z")
     private boolean sharedVitals$shareHurtFeedback(ServerLevel level, DamageSource source, float amount,
                                                   Operation<Boolean> original) {
         var player = (Object) this instanceof ServerPlayer candidate && candidate.connection != null ? candidate : null;
@@ -33,35 +33,35 @@ public abstract class LivingEntityMixin {
         return damaged;
     }
 
-    @Inject(method = "setHealth", at = @At("RETURN"))
+    @Inject(method = "setHealth(F)V", at = @At("RETURN"))
     private void sharedVitals$healthChanged(float health, CallbackInfo ci) {
         if ((Object) this instanceof ServerPlayer player && player.connection != null) {
             SharedVitalsState.get(player.level().getServer()).healthChanged(player);
         }
     }
 
-    @Inject(method = "setAbsorptionAmount", at = @At("RETURN"))
+    @Inject(method = "setAbsorptionAmount(F)V", at = @At("RETURN"))
     private void sharedVitals$absorptionChanged(float absorption, CallbackInfo ci) {
         if ((Object) this instanceof ServerPlayer player && player.connection != null) {
             SharedVitalsState.get(player.level().getServer()).absorptionChanged(player);
         }
     }
 
-    @Inject(method = "onEffectAdded", at = @At("RETURN"))
+    @Inject(method = "onEffectAdded(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
     private void sharedVitals$effectAdded(MobEffectInstance effect, Entity source, CallbackInfo ci) {
         if ((Object) this instanceof ServerPlayer player && player.connection != null) {
             SharedVitalsState.get(player.level().getServer()).effectChanged(player, effect.getEffect());
         }
     }
 
-    @Inject(method = "onEffectUpdated", at = @At("RETURN"))
+    @Inject(method = "onEffectUpdated(Lnet/minecraft/world/effect/MobEffectInstance;ZLnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"))
     private void sharedVitals$effectUpdated(MobEffectInstance effect, boolean refreshAttributes, Entity source, CallbackInfo ci) {
         if (refreshAttributes && (Object) this instanceof ServerPlayer player && player.connection != null) {
             SharedVitalsState.get(player.level().getServer()).effectChanged(player, effect.getEffect());
         }
     }
 
-    @Inject(method = "onEffectsRemoved", at = @At("RETURN"))
+    @Inject(method = "onEffectsRemoved(Ljava/util/Collection;)V", at = @At("RETURN"))
     private void sharedVitals$effectsRemoved(Collection<MobEffectInstance> effects, CallbackInfo ci) {
         if ((Object) this instanceof ServerPlayer player && player.connection != null) {
             for (var effect : effects) SharedVitalsState.get(player.level().getServer()).effectChanged(player, effect.getEffect());

@@ -1,4 +1,12 @@
 pluginManagement {
+    def minecraftVersion = providers.gradleProperty('minecraft_version').get()
+    if (!(minecraftVersion in ['26.2', '26.3'])) {
+        throw new GradleException("Unsupported minecraft_version: ${minecraftVersion}. Choose 26.2 or 26.3.")
+    }
+    def loomVersion = providers.gradleProperty("loom_version_${minecraftVersion.replace('.', '_')}").get()
+    plugins {
+        id 'net.fabricmc.fabric-loom' version loomVersion
+    }
     repositories {
         maven { url = 'https://maven.fabricmc.net/' }
         mavenCentral()

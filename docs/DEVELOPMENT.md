@@ -17,21 +17,30 @@ The GitHub repository is `evan6509/shared-vitals`.
 
 ## Local checks
 
-Use JDK 25 and Python 3.10 or later:
+Use JDK 25 and Python 3.10 or later. The default target is Minecraft 26.2.
+Select Minecraft 26.3 with `-Pminecraft_version=26.3`. Each target selects
+its own Loom, Fabric Loader, and Fabric API pins from `gradle.properties` and writes
+to its own output directory. Use these commands to compile production and
+GameTest classes, build the installable JARs, and check their metadata without
+starting Minecraft.
 
 ```sh
-./gradlew --no-daemon clean build
-./gradlew --no-daemon runGametest
+./gradlew --no-daemon --max-workers=2 clean build gametestClasses
+./gradlew --no-daemon --max-workers=2 -Pminecraft_version=26.3 clean build gametestClasses
 python3 -m unittest discover -s tests -v
 python3 scripts/verify_jar.py build/libs/shared-vitals-0.1.0+mc26.2.jar 0.1.0+mc26.2
+python3 scripts/verify_jar.py out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar 0.1.0+mc26.3
 ```
 
-`runGametest` starts a headless Minecraft server with the actual mod and mixins.
-It covers shared damage/healing, same-tick hits, armor/absorption, food and
+`./gradlew --no-daemon --max-workers=2 runGametest` starts a headless Minecraft
+server with the actual mod and mixins. Add `-Pminecraft_version=26.3` to select
+the 26.3 GameTests. The 26.3 runtime and GameTests have yet to be exercised.
+The suite covers shared damage/healing, same-tick hits, armor/absorption, food and
 exhaustion, regeneration/starvation timing, joins, mode changes, totems, shared
 death, real player respawns, dimensions, maximum health, and saved-data disk
-reloads. Results are written to `build/gametest-results.xml`. Test code is not
-included in the installable mod JAR.
+reloads. The report paths are `build/gametest-results.xml` for 26.2 and
+`out/mc26.3/gametest-results.xml` for 26.3. Test code is excluded from the
+installable mod JAR.
 
 Hurt feedback tests inspect outbound vanilla damage-event and camera-animation
 packets, including cross-dimension delivery, excluded game modes, absorption,
@@ -59,7 +68,7 @@ tests, call the state's server-start tick between simulated ticks.
 Review regression coverage checks equal private/group effects after reload and
 game-mode rejoining, actual speed/strength/absorption modifiers and update packets
 after upgrades/hidden downgrades, and absorption backed by remaining base capacity
-after explicit removal, milk, or natural expiration. Minecraft 26.2's
+after explicit removal, milk, or natural expiration. In both Minecraft versions,
 `forceAddEffect` replaces the mapped instance and refreshes existing modifiers;
 the tests protect those assumptions without removing and restarting effects.
 
@@ -69,11 +78,12 @@ proxy respawns, ended-run persistence, fresh-world initialization, and migration
 of existing saved data. The mode is stored per backend in
 `config/shared-vitals.json`; the ended-run flag is stored with the world's pool.
 
-To also load the real Linked Hardcore mod and exercise its wait/countdown hooks
-and outbound `PLAYER_DIED` frame, supply its built JAR:
+Linked Hardcore compatibility is unverified on 26.3. To load the real Linked
+Hardcore mod on 26.2 and exercise its wait/countdown hooks and outbound
+`PLAYER_DIED` frame, supply its built JAR:
 
 ```sh
-./gradlew --no-daemon runGametest \
+./gradlew --no-daemon --max-workers=2 runGametest \
   -Pfabric_version=0.156.0+26.2 \
   -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/libs/fabric-mod-0.1.0.jar
 ```
@@ -102,7 +112,8 @@ tests do not establish client behavior or compatibility with other mods.
 ## Automated releases
 
 `.github/workflows/ci.yml` checks development pushes and pull requests targeting
-`main` or `codex/development`. It cannot publish releases.
+`main` or `codex/development`. CI and release automation target 26.2.
+The 26.3 target has local build verification and no CI run.
 
 `.github/workflows/release.yml` runs on pushes to `main` only. Once the build and
 release checks pass, it creates a draft, uploads the assets, downloads them to

@@ -55,7 +55,7 @@ public final class SharedEffects {
                 if (!active.containsKey(type)) player.removeEffect(type);
             }
             for (var effect : active.values()) {
-                // In 26.2 forceAddEffect replaces the map entry even for equal values.
+                // forceAddEffect replaces the map entry even for equal values.
                 if (player.getEffect(effect.getEffect()) != effect) player.forceAddEffect(effect, null);
             }
         } finally {

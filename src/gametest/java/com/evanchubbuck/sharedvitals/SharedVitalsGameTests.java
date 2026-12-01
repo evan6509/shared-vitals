@@ -79,7 +79,7 @@ public final class SharedVitalsGameTests {
             var a = f.player();
             var b = f.player();
             a.hurtServer(a.level(), a.damageSources().generic(), 4);
-            helper.assertValueEqual(b.invulnerableTime, 0, "Shared feedback does not grant damage immunity");
+            helper.assertValueEqual(DamageCooldown.get(b), 0, "Shared feedback does not grant damage immunity");
             b.hurtServer(b.level(), b.damageSources().generic(), 5);
             helper.assertValueEqual(a.getHealth(), 11F, "Hits on different players in one tick accumulate");
             helper.assertValueEqual(b.getHealth(), 11F, "No stale health overwrites a hit");
@@ -121,7 +121,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(b.getHealth(), 14F, "Shared health damage is applied exactly once");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Feedback does not generate absorption");
             helper.assertValueEqual(armor.getDamageValue(), 0, "Feedback does not damage teammate armor");
-            helper.assertValueEqual(b.invulnerableTime, 0, "Feedback does not suppress a later real hit");
+            helper.assertValueEqual(DamageCooldown.get(b), 0, "Feedback does not suppress a later real hit");
             helper.assertValueEqual(b.hurtTime, 10, "Server also records the hurt animation");
             helper.assertValueEqual(b.getDeltaMovement(), movement, "Visual feedback does not move teammates");
         }
@@ -161,7 +161,7 @@ public final class SharedVitalsGameTests {
                     && event.entityId() == b.getId()).count(), 1L, "A hit on shared golden hearts also sends hurt feedback");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "The golden hearts are consumed for everyone");
             helper.assertFalse(a.hurtServer(a.level(), a.damageSources().generic(), 4), "Cooldown rejects the next hit");
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             helper.assertFalse(a.hurtServer(a.level(), a.damageSources().generic(), 0), "Zero damage is rejected");
             helper.assertValueEqual(b.getHealth(), 20F, "These hits do not lower the shared pool");
             helper.assertFalse(f.takePackets(b).stream().anyMatch(packet ->
@@ -219,7 +219,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(a.getHealth(), 18F, "Shared absorption intercepts four damage");
             helper.assertValueEqual(b.getHealth(), 18F, "Remaining health damage is shared");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Absorption is consumed once for the group");
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             a.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
             a.doTick(); // Vanilla installs equipment attribute modifiers during the entity tick.
             helper.assertTrue(a.getArmorValue() > 0, "Equipped armor attributes are active");
@@ -263,7 +263,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(a.getHealth(), 20F, "Golden hearts protect shared normal health");
             helper.assertValueEqual(a.getAbsorptionAmount(), 2F, "The first hit consumes two absorption points");
             helper.assertValueEqual(b.getAbsorptionAmount(), 2F, "The remaining absorption reaches another dimension");
-            helper.assertValueEqual(b.invulnerableTime, 0, "Shared feedback does not suppress the other player's hit");
+            helper.assertValueEqual(DamageCooldown.get(b), 0, "Shared feedback does not suppress the other player's hit");
             helper.assertTrue(b.hurtServer(b.level(), b.damageSources().generic(), 5), "The second player receives a real hit");
             helper.assertValueEqual(a.getAbsorptionAmount(), 0F, "The second hit exhausts the shared absorption");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Both players lose the exhausted golden hearts");
@@ -354,7 +354,7 @@ public final class SharedVitalsGameTests {
             b.setGameMode(GameType.CREATIVE);
             b.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 200, 2));
             helper.assertValueEqual(a.getAbsorptionAmount(), 3F, "Creative absorption grants do not enter the pool");
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             a.hurtServer(a.level(), a.damageSources().generic(), 1);
             helper.assertValueEqual(b.getAbsorptionAmount(), 12F, "Creative players do not consume shared absorption");
             b.setGameMode(GameType.SURVIVAL);
@@ -366,7 +366,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(b.getAbsorptionAmount(), 2F, "Spectators are detached from absorption changes");
             helper.assertValueEqual(late.getAbsorptionAmount(), 0F, "Active players share effect removal");
             a.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100));
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             a.hurtServer(a.level(), a.damageSources().generic(), 1);
             f.server.getPlayerList().remove(a);
             f.server.getPlayerList().remove(late);

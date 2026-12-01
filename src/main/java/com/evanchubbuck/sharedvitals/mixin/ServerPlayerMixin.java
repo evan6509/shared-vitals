@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerMixin {
-    @Inject(method = "tickRegeneration", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "tickRegeneration()V", at = @At("HEAD"), cancellable = true)
     private void sharedVitals$peacefulRegenerationOnce(CallbackInfo ci) {
         var player = (ServerPlayer) (Object) this;
         var state = SharedVitalsState.get(player.level().getServer());

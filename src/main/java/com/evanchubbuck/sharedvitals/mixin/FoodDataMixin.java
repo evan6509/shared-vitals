@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(FoodData.class)
 public abstract class FoodDataMixin {
-    @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "tick(Lnet/minecraft/server/level/ServerPlayer;)V", at = @At("HEAD"), cancellable = true)
     private void sharedVitals$tickOnce(ServerPlayer player, CallbackInfo ci) {
         if (!SharedVitalsState.get(player.level().getServer()).allowFoodTick((FoodData) (Object) this, player)) {
             ci.cancel();
