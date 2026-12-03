@@ -17,21 +17,31 @@ The GitHub repository is `evan6509/shared-vitals`.
 
 ## Local checks
 
-Use JDK 25 and Python 3.10 or later:
+Use JDK 25 and Python 3.10 or later. The default target is Minecraft 26.2.
+Select Minecraft 26.3 with `-Pminecraft_version=26.3`. Each target selects
+its own Loom, Fabric Loader, and Fabric API pins from `gradle.properties` and writes
+to its own output directory. Use these commands to compile production and
+GameTest classes, build the installable JARs, and check their metadata without
+starting Minecraft.
 
 ```sh
-./gradlew --no-daemon clean build
-./gradlew --no-daemon runGametest
+./gradlew --no-daemon --max-workers=2 clean build gametestClasses
+./gradlew --no-daemon --max-workers=2 -Pminecraft_version=26.3 clean build gametestClasses
 python3 -m unittest discover -s tests -v
 python3 scripts/verify_jar.py build/libs/shared-vitals-0.1.0+mc26.2.jar 0.1.0+mc26.2
+python3 scripts/verify_jar.py out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar 0.1.0+mc26.3
 ```
 
-`runGametest` starts a headless Minecraft server with the actual mod and mixins.
-It covers shared damage/healing, same-tick hits, armor/absorption, food and
+`./gradlew --no-daemon --max-workers=2 runGametest` starts a headless Minecraft
+server with the actual mod and mixins. Add `-Pminecraft_version=26.3` to select
+the 26.3 GameTests.
+The suite covers shared damage/healing, same-tick hits, armor/absorption, food and
 exhaustion, regeneration/starvation timing, joins, mode changes, totems, shared
 death, real player respawns, dimensions, maximum health, and saved-data disk
-reloads. Results are written to `build/gametest-results.xml`. Test code is not
-included in the installable mod JAR.
+reloads. The report paths are `build/gametest-results.xml` for 26.2 and
+`out/mc26.3/gametest-results.xml` for 26.3. Use
+`python3 scripts/verify_gametest_report.py <report-path>` to verify that the report
+contains the core gameplay cases. Test code is excluded from the installable mod JAR.
 
 Hurt feedback tests inspect outbound vanilla damage-event and camera-animation
 packets, including cross-dimension delivery, excluded game modes, absorption,
@@ -59,7 +69,10 @@ tests, call the state's server-start tick between simulated ticks.
 Review regression coverage checks equal private/group effects after reload and
 game-mode rejoining, actual speed/strength/absorption modifiers and update packets
 after upgrades/hidden downgrades, and absorption backed by remaining base capacity
-after explicit removal, milk, or natural expiration. Minecraft 26.2's
+after explicit removal, milk, or natural expiration. Temporary absorption capacity
+must disappear on expiration even when the tick leader has a capacity modifier.
+Food tests also cover regeneration when a teammate lowers the shared health cap.
+In both Minecraft versions,
 `forceAddEffect` replaces the mapped instance and refreshes existing modifiers;
 the tests protect those assumptions without removing and restarting effects.
 
@@ -68,20 +81,27 @@ persistence/failure handling, original-death-only handling, totems, late arrival
 proxy respawns, ended-run persistence, fresh-world initialization, and migration
 of existing saved data. The mode is stored per backend in
 `config/shared-vitals.json`; the ended-run flag is stored with the world's pool.
+For an ended backend being converted to standalone, stop it, disable integration
+in `config/shared-vitals.json`, and restart without the companion. An operator can
+then run `/sharedvitals recoverstandalone` to replace the ended pool with a fresh
+standalone pool in the same world. Return intended participants to survival or
+adventure. The command is available only for an ended world with integration
+disabled.
 
-To also load the real Linked Hardcore mod and exercise its wait/countdown hooks
-and outbound `PLAYER_DIED` frame, supply its built JAR:
+Linked Hardcore compatibility is unverified on 26.3. To load the real Linked
+Hardcore mod on 26.2 and exercise its wait/countdown hooks and outbound
+`PLAYER_DIED` frame, supply its built JAR:
 
 ```sh
-./gradlew --no-daemon runGametest \
+./gradlew --no-daemon --max-workers=2 runGametest \
   -Pfabric_version=0.156.0+26.2 \
   -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/libs/fabric-mod-0.1.0.jar
 ```
 
-The companion JAR is a test runtime dependency and is never bundled or required
-for standalone Shared Vitals. Without it, the actual-companion test case returns
-without running its compatibility assertions; the other linked-state tests still
-run. The optional transfer mixin targets Linked Hardcore's
+The companion JAR is an optional test runtime dependency. Standalone runs exercise
+the linked-state tests and skip actual-companion assertions. If you set
+`-PlinkedHardcoreJar`, the path must exist and the two companion tests require
+Fabric to load `linkedhardcore`. The optional transfer mixin targets Linked Hardcore's
 `TransferCountdown.waitForServer(MinecraftServer)` and
 `TransferCountdown.start(MinecraftServer)`. No protocol opcodes or proxy state
 files are modified.
@@ -102,23 +122,25 @@ tests do not establish client behavior or compatibility with other mods.
 ## Automated releases
 
 `.github/workflows/ci.yml` checks development pushes and pull requests targeting
-`main` or `codex/development`. It cannot publish releases.
+`main` or `codex/development`. Its 26.2 and 26.3 jobs each build the target,
+run headless standalone GameTests, and verify the gameplay report and installable JAR.
 
-`.github/workflows/release.yml` runs on pushes to `main` only. Once the build and
-release checks pass, it creates a draft, uploads the assets, downloads them to
-verify their checksums, and publishes the release. A failed upload or verification
+`.github/workflows/release.yml` runs on pushes to `main` only. Once both targets
+pass the same build and gameplay checks, it creates a draft, uploads the assets,
+downloads them to verify their checksums, and publishes the release. A failed upload or verification
 leaves a draft that can be retried by rerunning the same workflow.
 
 Release versions are `0.1.<release workflow run number>`, beginning with `0.1.1`.
-Reruns keep the same version. The JAR metadata also includes `+mc26.2`.
+Reruns keep the same version. Each JAR's metadata includes its target suffix.
 The local version defaults to `0.1.0`; CI overrides it with `SHARED_VITALS_VERSION`.
 The workflow never commits version bumps or changelogs back to either branch.
 
 Each release includes:
 
 - `shared-vitals-<version>+mc26.2.jar`
+- `shared-vitals-<version>+mc26.3.jar`
 - `CHANGELOG.md`, also shown in the release description
-- `SHA256SUMS` for the JAR and changelog
+- `SHA256SUMS` for both JARs and the changelog
 
 The changelog lists non-merge commit subjects since the newest published release
 that is an ancestor of the released commit. The first release includes all commits.

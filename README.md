@@ -1,14 +1,24 @@
 # Shared Vitals
 
-A server-side Fabric mod for Minecraft 26.2 where survival and adventure players
+A server-side Fabric mod for Minecraft 26.2 and 26.3 where survival and adventure players
 share health, hunger, absorption hearts, status effects, and death across every dimension.
 
-**Status:** first gameplay implementation. Multiplayer client playtesting is still needed.
+**Status:** active development on `codex/development`. Multiplayer client playtesting
+is still needed; the behavior below describes this branch, including changes since v0.1.3.
 
 - Mod name: **Shared Vitals**
 - GitHub repository: [shared-vitals](https://github.com/evan6509/shared-vitals)
 - Mod ID: `shared_vitals`
-- Requirements: Java 25, Fabric Loader 0.19.3+, Fabric API for Minecraft 26.2
+- Java **25** is required for both targets. Use the mod JAR for your exact Minecraft version.
+- Standalone **26.2** uses Fabric Loader **0.19.3+** and Fabric API **0.154.2+26.2** as its build pin.
+- Standalone **26.3** uses Fabric Loader **0.19.5+** and Fabric API **0.165.0+26.3** as its build pin.
+  The 26.3 port has compile and JAR verification. In-game validation is pending.
+
+## Download
+
+Open [GitHub Releases](https://github.com/evan6509/shared-vitals/releases) and
+choose the `+mc26.2.jar` or `+mc26.3.jar` asset that matches your exact Minecraft
+version. Each release includes `CHANGELOG.md` and `SHA256SUMS`.
 
 ## Gameplay
 
@@ -51,7 +61,8 @@ share health, hunger, absorption hearts, status effects, and death across every 
 
 Install the mod JAR and Fabric API on the server; connecting players can use
 vanilla clients. For singleplayer, install them in your Fabric client's `mods`
-folder. No commands or setup are required.
+folder. Standalone sharing needs no commands or configuration; Linked Hardcore
+integration is opt-in.
 
 The shared health cap is the smallest maximum health among living participants,
 so health-changing effects cannot leave different players with different values.
@@ -77,8 +88,9 @@ the world folders that Linked Hardcore's reset executor deletes. Configure each
 backend once, including standby backends, using their consoles if needed. It
 does not need to be enabled again for each new world.
 
-Health and hunger still share during play. On the first actual death, Shared
-Vitals leaves that death for Linked Hardcore to report and puts surviving
+Health and hunger still share during play. On the first actual player death
+(including an excluded game mode), Shared Vitals leaves that death for Linked
+Hardcore to report and puts surviving
 participants into spectator. It does not kill teammates or create extra death
 reports. Linked Hardcore handles its wait/countdown, death counters, run timer,
 proxy transfer, and world reset as usual. A totem save does not end the run.
@@ -99,7 +111,16 @@ death behavior. Mode changes are refused once a source run has ended, so a
 pending transfer cannot accidentally reopen that world. Enabling requires the
 `linkedhardcore` Fabric mod; startup also rejects an enabled configuration if
 that mod was removed. Your existing Linked Hardcore backend/proxy setup is still
-required. Its current mod requires Fabric API **0.156.0+26.2 or later**.
+required. The companion currently targets Minecraft 26.2 and requires Fabric API
+**0.156.0+26.2 or later for Minecraft 26.2**. Install an API version satisfying
+both mods; Shared Vitals' standalone **0.154.2+26.2** pin is insufficient for the
+companion. Linked Hardcore compatibility on Minecraft 26.3 is unverified.
+
+To reuse a backend as standalone after a linked run has ended, stop it, set
+`linkedHardcore` to `false` in `config/shared-vitals.json`, and start the backend
+without the companion. Run `/sharedvitals recoverstandalone` as an operator to
+start a fresh shared pool in the existing world. Switch players who should
+rejoin to survival or adventure.
 
 Sharing is local to each backend. This mode supports Linked Hardcore's group
 handoff between backends; it does not synchronize individual health/hunger
@@ -107,19 +128,39 @@ changes between separate, simultaneously active servers.
 
 ## Build
 
+Use JDK 25 and the included Gradle wrapper (Gradle 9.6.1).
+
 ```sh
-./gradlew build
+./gradlew --max-workers=2 build
+./gradlew --max-workers=2 -Pminecraft_version=26.3 build
 ```
 
-On Windows, use `gradlew.bat build`. The installable JAR is
-`build/libs/shared-vitals-0.1.0+mc26.2.jar`; the `-sources.jar` is for development.
+On Windows, use `gradlew.bat` with the same arguments. The installable JARs are
+`build/libs/shared-vitals-0.1.0+mc26.2.jar` and
+`out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar`. The `-sources.jar` files are for
+development. `SHARED_VITALS_VERSION` overrides the local `0.1.0` version during
+release builds.
+
+The repository includes headless GameTests and Python release-tool tests. See
+[the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
+for commands, including the `-Pfabric_version=0.156.0+26.2` override when loading
+the real Linked Hardcore JAR. Without that JAR, companion-specific assertions
+are skipped. Test coverage does not establish connected-client gameplay, a real
+Velocity handoff, or a world-reset deployment; those need manual validation.
 
 ## Contributing and releases
 
 Work on `codex/development`. Merge into `main` when you want a release.
-Once hosted on GitHub, development pushes and pull requests run build checks.
-Every push to `main` builds and publishes a GitHub Release containing the mod JAR,
-`CHANGELOG.md`, and `SHA256SUMS`. This includes the first push and direct commits
-to `main` as well as merges.
+Pushes to `codex/development` and pull requests targeting it or `main` run
+Python release-tool tests, wrapper builds, headless standalone GameTests, and JAR
+verification for both 26.2 and 26.3.
+
+Every push to `main` triggers the release workflow, including direct commits and
+merges. After both targets pass, it creates a draft GitHub Release, uploads both
+mod JARs, `CHANGELOG.md`, and `SHA256SUMS`, downloads and verifies the assets,
+then publishes.
+A failed upload or verification leaves a draft for retry. Versions are
+`0.1.<release workflow run number>`. Reruns retain the same version. The workflow
+does not commit version bumps or changelogs back to the repository.
 
 See [the development guide](docs/DEVELOPMENT.md) for branch and release details.

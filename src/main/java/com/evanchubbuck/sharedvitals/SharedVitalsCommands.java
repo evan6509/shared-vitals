@@ -20,6 +20,7 @@ public final class SharedVitalsCommands {
                 .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
                 .executes(context -> status(context.getSource()))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
+                .then(Commands.literal("recoverstandalone").executes(context -> recoverStandalone(context.getSource())))
                 .then(Commands.literal("linkedhardcore")
                         .executes(context -> status(context.getSource()))
                         .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(context ->
@@ -48,12 +49,30 @@ public final class SharedVitalsCommands {
 
     private static int status(CommandSourceStack source) {
         var server = source.getServer();
+        boolean enabled = SharedVitalsSettings.get(server).linkedHardcore();
+        var state = SharedVitalsState.get(server);
+        String activity = "Shared health and hunger are active for survival/adventure players.";
+        if (state.waitingForTransfer()) {
+            activity = enabled ? "This run has ended; waiting for Linked Hardcore's transfer."
+                    : "This run has ended. Use /sharedvitals recoverstandalone to start a standalone pool in this world.";
+        }
+        String description = activity;
         source.sendSuccess(() -> Component.literal("Linked Hardcore integration: "
-                + SharedVitalsSettings.get(server).linkedHardcore()
+                + enabled
                 + ". Linked Hardcore installed: " + SharedVitalsSettings.linkedHardcoreInstalled()
-                + ". " + (SharedVitalsState.get(server).waitingForTransfer()
-                ? "This run has ended; waiting for Linked Hardcore's transfer."
-                : "Shared health and hunger are active for survival/adventure players.")), false);
+                + ". " + description), false);
+        return 1;
+    }
+
+    private static int recoverStandalone(CommandSourceStack source) throws CommandSyntaxException {
+        var server = source.getServer();
+        var state = SharedVitalsState.get(server);
+        if (SharedVitalsSettings.get(server).linkedHardcore()) {
+            throw error("Standalone recovery requires Linked Hardcore integration to be disabled.");
+        }
+        if (!state.waitingForTransfer()) throw error("This world has no ended Linked Hardcore run to recover.");
+        state.recoverStandalone();
+        source.sendSuccess(() -> Component.literal("A fresh standalone pool is active. Switch returning players to survival or adventure."), true);
         return 1;
     }
 

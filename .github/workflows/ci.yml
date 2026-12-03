@@ -15,8 +15,30 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ always() }}
+    needs: target
+    runs-on: ubuntu-latest
+    env:
+      TARGET_RESULT: ${{ needs.target.result }}
+    steps:
+      - name: Require both target builds
+        run: test "$TARGET_RESULT" = success
+
+  target:
+    name: Minecraft ${{ matrix.minecraft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - minecraft: '26.2'
+            build_dir: build
+          - minecraft: '26.3'
+            build_dir: out/mc26.3
+    env:
+      MINECRAFT_VERSION: ${{ matrix.minecraft }}
+      BUILD_DIR: ${{ matrix.build_dir }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,8 +53,13 @@ jobs:
       - name: Check release notes
         run: python3 -m unittest discover -s tests -v
       - name: Build mod
-        run: ./gradlew --no-daemon clean build
+        run: ./gradlew --no-daemon -Pminecraft_version="$MINECRAFT_VERSION" clean build
       - name: Test gameplay on a headless server
-        run: ./gradlew --no-daemon runGametest
+        run: |
+          rm -f "$BUILD_DIR/gametest-results.xml"
+          ./gradlew --no-daemon -Pminecraft_version="$MINECRAFT_VERSION" runGametest
+          python3 scripts/verify_gametest_report.py "$BUILD_DIR/gametest-results.xml"
       - name: Verify mod JAR
-        run: python3 scripts/verify_jar.py build/libs/shared-vitals-0.1.0+mc26.2.jar 0.1.0+mc26.2
+        run: |
+          version="0.1.0+mc${MINECRAFT_VERSION}"
+          python3 scripts/verify_jar.py "$BUILD_DIR/libs/shared-vitals-$version.jar" "$version"

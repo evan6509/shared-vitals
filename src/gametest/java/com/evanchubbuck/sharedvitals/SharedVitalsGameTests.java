@@ -12,11 +12,13 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
@@ -30,6 +32,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -45,6 +48,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 
@@ -77,7 +81,7 @@ public final class SharedVitalsGameTests {
             var a = f.player();
             var b = f.player();
             a.hurtServer(a.level(), a.damageSources().generic(), 4);
-            helper.assertValueEqual(b.invulnerableTime, 0, "Shared feedback does not grant damage immunity");
+            helper.assertValueEqual(DamageCooldown.get(b), 0, "Shared feedback does not grant damage immunity");
             b.hurtServer(b.level(), b.damageSources().generic(), 5);
             helper.assertValueEqual(a.getHealth(), 11F, "Hits on different players in one tick accumulate");
             helper.assertValueEqual(b.getHealth(), 11F, "No stale health overwrites a hit");
@@ -119,7 +123,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(b.getHealth(), 14F, "Shared health damage is applied exactly once");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Feedback does not generate absorption");
             helper.assertValueEqual(armor.getDamageValue(), 0, "Feedback does not damage teammate armor");
-            helper.assertValueEqual(b.invulnerableTime, 0, "Feedback does not suppress a later real hit");
+            helper.assertValueEqual(DamageCooldown.get(b), 0, "Feedback does not suppress a later real hit");
             helper.assertValueEqual(b.hurtTime, 10, "Server also records the hurt animation");
             helper.assertValueEqual(b.getDeltaMovement(), movement, "Visual feedback does not move teammates");
         }
@@ -159,7 +163,7 @@ public final class SharedVitalsGameTests {
                     && event.entityId() == b.getId()).count(), 1L, "A hit on shared golden hearts also sends hurt feedback");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "The golden hearts are consumed for everyone");
             helper.assertFalse(a.hurtServer(a.level(), a.damageSources().generic(), 4), "Cooldown rejects the next hit");
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             helper.assertFalse(a.hurtServer(a.level(), a.damageSources().generic(), 0), "Zero damage is rejected");
             helper.assertValueEqual(b.getHealth(), 20F, "These hits do not lower the shared pool");
             helper.assertFalse(f.takePackets(b).stream().anyMatch(packet ->
@@ -217,7 +221,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(a.getHealth(), 18F, "Shared absorption intercepts four damage");
             helper.assertValueEqual(b.getHealth(), 18F, "Remaining health damage is shared");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Absorption is consumed once for the group");
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             a.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
             a.doTick(); // Vanilla installs equipment attribute modifiers during the entity tick.
             helper.assertTrue(a.getArmorValue() > 0, "Equipped armor attributes are active");
@@ -261,7 +265,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(a.getHealth(), 20F, "Golden hearts protect shared normal health");
             helper.assertValueEqual(a.getAbsorptionAmount(), 2F, "The first hit consumes two absorption points");
             helper.assertValueEqual(b.getAbsorptionAmount(), 2F, "The remaining absorption reaches another dimension");
-            helper.assertValueEqual(b.invulnerableTime, 0, "Shared feedback does not suppress the other player's hit");
+            helper.assertValueEqual(DamageCooldown.get(b), 0, "Shared feedback does not suppress the other player's hit");
             helper.assertTrue(b.hurtServer(b.level(), b.damageSources().generic(), 5), "The second player receives a real hit");
             helper.assertValueEqual(a.getAbsorptionAmount(), 0F, "The second hit exhausts the shared absorption");
             helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Both players lose the exhausted golden hearts");
@@ -352,7 +356,7 @@ public final class SharedVitalsGameTests {
             b.setGameMode(GameType.CREATIVE);
             b.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 200, 2));
             helper.assertValueEqual(a.getAbsorptionAmount(), 3F, "Creative absorption grants do not enter the pool");
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             a.hurtServer(a.level(), a.damageSources().generic(), 1);
             helper.assertValueEqual(b.getAbsorptionAmount(), 12F, "Creative players do not consume shared absorption");
             b.setGameMode(GameType.SURVIVAL);
@@ -364,7 +368,7 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(b.getAbsorptionAmount(), 2F, "Spectators are detached from absorption changes");
             helper.assertValueEqual(late.getAbsorptionAmount(), 0F, "Active players share effect removal");
             a.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100));
-            a.invulnerableTime = 0;
+            DamageCooldown.reset(a);
             a.hurtServer(a.level(), a.damageSources().generic(), 1);
             f.server.getPlayerList().remove(a);
             f.server.getPlayerList().remove(late);
@@ -387,6 +391,76 @@ public final class SharedVitalsGameTests {
             helper.assertFalse(b.hasEffect(MobEffects.ABSORPTION), "A direct grant does not invent a timed status effect");
             a.setAbsorptionAmount(0);
             helper.assertValueEqual(b.getMaxAbsorption(), 0F, "Temporary shared capacity is removed when the pool empties");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void multiplicativeAbsorptionCapacityPreservesSharedHearts(GameTestHelper helper) {
+        var baseOperation = AttributeModifier.Operation.ADD_MULTIPLIED_BASE;
+        var totalOperation = AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL;
+        for (var operations : List.of(List.of(baseOperation), List.of(totalOperation), List.of(baseOperation, totalOperation))) {
+            for (double base : List.of(0D, 4D)) {
+                try (var f = new Fixture(helper)) {
+                    var a = f.player();
+                    var b = f.player();
+                    var capacity = b.getAttribute(Attributes.MAX_ABSORPTION);
+                    capacity.setBaseValue(base);
+                    var offset = new AttributeModifier(Identifier.fromNamespaceAndPath("shared_vitals_tests", "offset"),
+                            -2D, AttributeModifier.Operation.ADD_VALUE);
+                    capacity.addTransientModifier(offset);
+                    var modifiers = new ArrayList<AttributeModifier>();
+                    modifiers.add(offset);
+                    for (var operation : operations) {
+                        var modifier = new AttributeModifier(Identifier.fromNamespaceAndPath("shared_vitals_tests", "capacity_" + operation.ordinal()),
+                                -0.5D, operation);
+                        capacity.addTransientModifier(modifier);
+                        modifiers.add(modifier);
+                    }
+                    double personalCapacity = capacity.getValue();
+                    a.getAttribute(Attributes.MAX_ABSORPTION).setBaseValue(20);
+                    a.setAbsorptionAmount(8);
+                    helper.assertValueEqual(b.getAbsorptionAmount(), 8F, "Multipliers cannot reduce the teammate's shared hearts");
+                    b.hurtServer(b.level(), b.damageSources().generic(), 2);
+                    helper.assertValueEqual(a.getAbsorptionAmount(), 6F, "The hit consumes exactly two shared absorption points");
+                    helper.assertValueEqual(b.getAbsorptionAmount(), 6F, "The affected teammate keeps the same remaining pool");
+                    helper.assertValueEqual(a.getHealth(), 20F, "The shared hearts absorb the whole hit");
+                    helper.assertValueEqual(b.getHealth(), 20F, "The teammate's health remains protected");
+                    a.setAbsorptionAmount(0);
+                    helper.assertValueEqual(capacity.getValue(), personalCapacity, "Emptying the pool removes temporary capacity");
+                    helper.assertValueEqual(capacity.getBaseValue(), base, "The personal base capacity is preserved");
+                    for (var modifier : modifiers) {
+                        helper.assertTrue(capacity.getModifier(modifier.id()) == modifier, "Personal modifiers are preserved");
+                    }
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void zeroAbsorptionCapacityLimitsGrantsAndLateJoins(GameTestHelper helper) {
+        var modifier = new AttributeModifier(Identifier.fromNamespaceAndPath("shared_vitals_tests", "zero_capacity"),
+                -1D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        for (boolean lateJoin : List.of(false, true)) {
+            try (var f = new Fixture(helper)) {
+                var a = f.player();
+                a.getAttribute(Attributes.MAX_ABSORPTION).setBaseValue(20);
+                if (lateJoin) {
+                    a.setAbsorptionAmount(8);
+                    helper.assertValueEqual(a.getAbsorptionAmount(), 8F, "The pool has absorption before the capped player joins");
+                }
+                var b = f.player(player -> player.getAttribute(Attributes.MAX_ABSORPTION).addTransientModifier(modifier));
+                if (!lateJoin) a.setAbsorptionAmount(8);
+                var capacity = b.getAttribute(Attributes.MAX_ABSORPTION);
+                helper.assertValueEqual(a.getAbsorptionAmount(), 0F, "The pool respects both members' effective capacity");
+                helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Both players have the same absorption");
+                helper.assertTrue(capacity.getModifier(modifier.id()) == modifier, "The personal multiplier is preserved");
+                helper.assertValueEqual(capacity.getModifiers().size(), 1, "No unusable shared bonus is retained");
+                helper.assertTrue(b.hurtServer(b.level(), b.damageSources().generic(), 2), "The capped member can be hit");
+                helper.assertValueEqual(a.getHealth(), 18F, "The hit is applied once to shared health");
+                helper.assertValueEqual(b.getHealth(), 18F, "The capped member keeps the same health");
+            }
         }
         helper.succeed();
     }
@@ -617,6 +691,50 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
+    public void milkClearsSharedHealthBoostBeforeTheNextHit(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            b.getAttribute(Attributes.MAX_HEALTH).setBaseValue(40);
+            a.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 200));
+            a.heal(4);
+            a.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 200));
+            helper.assertValueEqual(b.getHealth(), 24F, "Both players share the increased health before drinking milk");
+            helper.assertValueEqual(b.getAbsorptionAmount(), 4F, "Both players have absorption before drinking milk");
+
+            new ItemStack(Items.MILK_BUCKET).finishUsingItem(a.level(), a);
+            helper.assertValueEqual(a.getHealth(), 20F, "Vanilla clamps the milk drinker's health");
+            helper.assertValueEqual(b.getHealth(), 20F, "The same callback clamps the group before the next tick");
+            helper.assertValueEqual(b.getAbsorptionAmount(), 0F, "Milk also clears the shared absorption");
+            helper.assertTrue(b.hurtServer(b.level(), b.damageSources().generic(), 1), "The next hit lands");
+            helper.assertValueEqual(a.getHealth(), 19F, "The hit reduces the already clamped pool");
+            helper.assertValueEqual(b.getHealth(), 19F, "Both players have the same remaining health");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void timedAbsorptionExpiresWithCappedTickLeader(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var leader = f.player();
+            var teammate = f.player();
+            var modifier = new AttributeModifier(Identifier.fromNamespaceAndPath("shared_vitals_tests", "half_capacity"),
+                    -0.5D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            leader.getAttribute(Attributes.MAX_ABSORPTION).addTransientModifier(modifier);
+            teammate.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 1));
+            helper.assertValueEqual(leader.getAbsorptionAmount(), 4F, "Temporary capacity supports active shared absorption");
+            leader.doTick();
+            for (var player : List.of(leader, teammate)) {
+                helper.assertFalse(player.hasEffect(MobEffects.ABSORPTION), "The timed effect expires for everyone");
+                helper.assertValueEqual(player.getAbsorptionAmount(), 0F, "Expired absorption cannot become a lasting grant");
+                helper.assertValueEqual(player.getMaxAbsorption(), 0F, "Temporary capacity expires with the effect");
+            }
+            helper.assertValueEqual(f.player().getAbsorptionAmount(), 0F, "A late join does not recover expired absorption");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void timedAbsorptionRemovalPreservesRemainingDirectCapacity(GameTestHelper helper) {
         for (var removal : List.of("remove", "milk", "expire")) {
             for (double baseCapacity : List.of(20D, 2D)) {
@@ -699,6 +817,33 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
+    public void naturalRegenerationUsesSharedHealthCap(GameTestHelper helper) {
+        for (int foodLevel : List.of(18, 20)) {
+            for (float health : List.of(10F, 8F)) {
+                try (var f = new Fixture(helper)) {
+                    var leader = f.player();
+                    var teammate = f.player();
+                    teammate.getAttribute(Attributes.MAX_HEALTH).setBaseValue(10);
+                    leader.setHealth(health);
+                    var food = leader.getFoodData();
+                    food.setFoodLevel(foodLevel);
+                    food.setSaturation(foodLevel == 20 ? 5F : 0F);
+                    ((FoodDataAccessor) food).sharedVitals$setTimer(foodLevel == 20 ? 9 : 79);
+                    food.tick(leader);
+                    float exhaustion = FoodSnapshot.capture(food).exhaustion();
+                    if (health == 10F) {
+                        helper.assertValueEqual(exhaustion, 0F, "Full shared health costs no regeneration exhaustion");
+                    } else {
+                        helper.assertTrue(exhaustion > 0F && leader.getHealth() > health, "Natural regeneration works below the cap");
+                    }
+                    helper.assertValueEqual(teammate.getHealth(), leader.getHealth(), "Healing remains shared");
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void naturalHealingAndPeacefulHealingRunOnce(GameTestHelper helper) {
         try (var f = new Fixture(helper)) {
             var a = f.player();
@@ -724,6 +869,65 @@ public final class SharedVitalsGameTests {
             b.doTick();
             helper.assertValueEqual(a.getHealth(), 11F, "Peaceful healing does not multiply with player count");
             helper.assertValueEqual(b.getHealth(), 11F, "Peaceful healing is shared");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void peacefulHealingSurvivesLeaderChangeWithinOneTick(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            f.server.setDifficulty(Difficulty.PEACEFUL, true);
+            a.setHealth(10);
+            a.getFoodData().setFoodLevel(10);
+            a.tickCount = 20;
+            b.tickCount = 20;
+            a.doTick();
+            helper.assertValueEqual(b.getHealth(), 11F, "The first leader applies one peaceful heal");
+            a.setGameMode(GameType.CREATIVE);
+            b.doTick();
+            helper.assertValueEqual(b.getHealth(), 11F, "Changing leaders cannot heal twice in one server tick");
+            helper.assertValueEqual(b.getFoodData().getFoodLevel(), 11, "Changing leaders cannot feed the group twice");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void joiningWithPrivateHealthBoostPreservesSharedHealth(GameTestHelper helper) {
+        for (boolean sharedBoost : List.of(false, true)) {
+            try (var f = new Fixture(helper)) {
+                var a = f.player();
+                if (sharedBoost) a.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 200));
+                a.setHealth(7);
+                var b = f.player();
+                f.state.leave(b);
+                b.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 200, 2));
+                b.setHealth(30);
+                helper.assertValueEqual(a.getHealth(), 7F, "The joining player's private health is isolated");
+                f.state.join(b);
+                helper.assertValueEqual(a.getHealth(), 7F, "Reconciling private Health Boost cannot overwrite the pool");
+                helper.assertValueEqual(b.getHealth(), 7F, "The joining player adopts the existing pool");
+                helper.assertValueEqual(b.getMaxHealth(), sharedBoost ? 24F : 20F, "The shared health capacity is adopted");
+                helper.assertTrue(b.getEffect(MobEffects.HEALTH_BOOST) == a.getEffect(MobEffects.HEALTH_BOOST),
+                        "Private Health Boost is removed or replaced with the shared effect");
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void removingHealthBoostClampsSharedHealthImmediately(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            a.getAttribute(Attributes.MAX_HEALTH).setBaseValue(40);
+            a.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 200));
+            a.setHealth(24);
+            helper.assertValueEqual(b.getHealth(), 24F, "Health Boost supports the larger shared pool");
+            a.removeEffect(MobEffects.HEALTH_BOOST);
+            helper.assertValueEqual(a.getHealth(), 20F, "A teammate's lower health cap immediately clamps the pool");
+            helper.assertValueEqual(b.getHealth(), 20F, "Effect removal keeps the same health on every participant");
         }
         helper.succeed();
     }
@@ -952,8 +1156,16 @@ public final class SharedVitalsGameTests {
             helper.assertTrue(replacement.isAlive() && replacement.isSpectator(), "Proxy respawn does not reopen the source world");
             var late = f.player();
             helper.assertTrue(late.isAlive() && late.isSpectator(), "Late source arrivals wait without another death");
-            late.setGameMode(GameType.SURVIVAL);
-            helper.assertTrue(late.isSpectator(), "Linked Hardcore's survival-on-join cannot reopen an ended source");
+            f.takePackets(late);
+            for (var mode : List.of(GameType.SURVIVAL, GameType.ADVENTURE)) {
+                late.setGameMode(mode);
+                helper.assertTrue(late.isSpectator(), "A survival or adventure request cannot reopen an ended source");
+                helper.assertFalse(f.takePackets(late).stream().anyMatch(packet ->
+                                packet instanceof ClientboundGameEventPacket event
+                                        && event.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE
+                                        && event.getParam() != GameType.SPECTATOR.getId()),
+                        "The client receives no conflicting game mode");
+            }
             f.state.tick(f.server);
             helper.assertTrue(f.state.waitingForTransfer(), "Tick and respawn leave the pending transfer intact");
             helper.assertValueEqual(DEATHS.get(late.getUUID()), 0, "Late arrivals do not inflate death totals");
@@ -982,6 +1194,37 @@ public final class SharedVitalsGameTests {
             helper.assertFalse(SharedVitalsState.get(f.server).waitingForTransfer(), "A fresh world opens the next run");
             helper.assertValueEqual(fresh.getHealth(), 20F, "Fresh world starts at full health");
             helper.assertValueEqual(fresh.getFoodData().getFoodLevel(), 20, "Fresh world starts at full food");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void endedLinkedWorldRequiresExplicitStandaloneRecovery(GameTestHelper helper) throws Exception {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            a.getFoodData().setFoodLevel(8);
+            f.linkedMode(true);
+            f.state.prepareLinkedTransfer(f.server);
+            f.expectCommandFailure(a, "sharedvitals recoverstandalone", true);
+
+            var encoded = SharedVitalsState.CODEC.encodeStart(JsonOps.INSTANCE, f.state).getOrThrow();
+            var restored = SharedVitalsState.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+            f.linkedMode(false);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, restored);
+            var late = f.player();
+            helper.assertTrue(restored.waitingForTransfer() && late.isSpectator(), "Disabling integration preserves the ended world latch");
+            f.expectCommandFailure(late, "sharedvitals recoverstandalone", false);
+            helper.assertValueEqual(f.command(late, "sharedvitals recoverstandalone", true), 1, "An operator can reopen a disabled backend");
+            late.setGameMode(GameType.SURVIVAL);
+            helper.assertTrue(restored.contains(late), "The player can rejoin in survival after recovery");
+            helper.assertValueEqual(late.getHealth(), 20F, "Recovered standalone health starts full");
+            helper.assertValueEqual(late.getFoodData().getFoodLevel(), 20, "Recovered standalone food starts full");
+            late.setHealth(17F);
+            f.expectCommandFailure(late, "sharedvitals recoverstandalone", true);
+            helper.assertValueEqual(late.getHealth(), 17F, "The command cannot reset an active pool");
+            var saved = SharedVitalsState.CODEC.encodeStart(JsonOps.INSTANCE, restored).getOrThrow();
+            helper.assertFalse(SharedVitalsState.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow().waitingForTransfer(),
+                    "The recovered world saves without the transfer latch");
         }
         helper.succeed();
     }
@@ -1097,8 +1340,8 @@ public final class SharedVitalsGameTests {
 
     @GameTest
     public void actualLinkedHardcoreWaitAndCountdownAreCompatible(GameTestHelper helper) throws Exception {
-        if (!SharedVitalsSettings.linkedHardcoreInstalled()) {
-            helper.succeed(); // Enable the optional external-JAR run for this compatibility case.
+        if (!companionAvailable(helper)) {
+            helper.succeed();
             return;
         }
         try (var f = new Fixture(helper)) {
@@ -1139,7 +1382,7 @@ public final class SharedVitalsGameTests {
 
     @GameTest
     public void actualLinkedWaitRespawnsVictimWithoutReopeningRun(GameTestHelper helper) throws Exception {
-        if (!SharedVitalsSettings.linkedHardcoreInstalled()) {
+        if (!companionAvailable(helper)) {
             helper.succeed();
             return;
         }
@@ -1165,6 +1408,14 @@ public final class SharedVitalsGameTests {
         helper.succeed();
     }
 
+    private static boolean companionAvailable(GameTestHelper helper) {
+        boolean loaded = SharedVitalsSettings.linkedHardcoreInstalled();
+        if (Boolean.getBoolean("sharedvitals.gametest.requireLinkedHardcore")) {
+            helper.assertTrue(loaded, "The requested Linked Hardcore mod did not load");
+        }
+        return loaded;
+    }
+
     private static final class Fixture implements AutoCloseable {
         final GameTestHelper helper;
         final MinecraftServer server;
@@ -1188,11 +1439,16 @@ public final class SharedVitalsGameTests {
         }
 
         ServerPlayer player() {
+            return player(player -> {});
+        }
+
+        ServerPlayer player(Consumer<ServerPlayer> beforeJoin) {
             // Vanilla's deprecated helper hardcodes creative mode, even after setGameMode.
             // Use actual ServerPlayer instances and normal login/respawn events instead.
             var profile = new GameProfile(UUID.randomUUID(), "vitals" + players.size());
             var cookie = CommonListenerCookie.createInitial(profile, false);
             var player = new ServerPlayer(server, helper.getLevel(), profile, ClientInformation.createDefault());
+            beforeJoin.accept(player);
             var connection = new Connection(PacketFlow.SERVERBOUND);
             channels.add(new EmbeddedChannel(connection));
             server.getPlayerList().placeNewPlayer(connection, player, cookie);

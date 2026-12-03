@@ -1,5 +1,15 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.17.14'
+    id 'net.fabricmc.fabric-loom'
+}
+
+def minecraftVersion = providers.gradleProperty('minecraft_version').get()
+def target = minecraftVersion.replace('.', '_')
+def pinnedLoader = providers.gradleProperty("loader_version_${target}").get()
+def pinnedFabricApi = providers.gradleProperty("fabric_version_${target}").get()
+def loaderVersion = providers.gradleProperty('loader_version').getOrElse(pinnedLoader)
+def fabricApiVersion = providers.gradleProperty('fabric_version').getOrElse(pinnedFabricApi)
+if (!fabricApiVersion.endsWith("+${minecraftVersion}")) {
+    throw new GradleException("Fabric API ${fabricApiVersion} does not target Minecraft ${minecraftVersion}.")
 }
 
 def releaseVersion = providers.environmentVariable('SHARED_VITALS_VERSION').getOrElse(project.mod_version)
@@ -7,21 +17,32 @@ if (!(releaseVersion ==~ /(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)/)) {
     throw new GradleException('SHARED_VITALS_VERSION must be a version such as 0.1.1')
 }
 
-version = "${releaseVersion}+mc${project.minecraft_version}"
+version = "${releaseVersion}+mc${minecraftVersion}"
 group = 'com.evanchubbuck.sharedvitals'
 base { archivesName = 'shared-vitals' }
+
+// Keep the existing 26.2 output path and isolate 26.3 outputs, including clean and GameTests.
+if (minecraftVersion == '26.3') {
+    layout.buildDirectory.set(layout.projectDirectory.dir('out/mc26.3'))
+}
 
 repositories { mavenCentral() }
 
 dependencies {
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    implementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 }
 
+def modMetadata = [
+    version: project.version,
+    minecraftVersion: minecraftVersion,
+    loaderVersion: pinnedLoader,
+    fabricApiMinimum: pinnedFabricApi.split('\\+')[0]
+]
 processResources {
-    inputs.property 'version', project.version
-    filesMatching('fabric.mod.json') { expand version: project.version }
+    inputs.properties(modMetadata)
+    filesMatching('fabric.mod.json') { expand modMetadata }
 }
 
 java {
@@ -38,15 +59,21 @@ jar { from('LICENSE') }
 
 sourceSets {
     gametest {
+        java.srcDir "src/gametest/${minecraftVersion}/java"
         compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
         runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
     }
 }
 
 // Optional compatibility run; the external mod is never bundled in Shared Vitals.
-if (providers.gradleProperty('linkedHardcoreJar').isPresent()) {
+def linkedHardcoreJar = providers.gradleProperty('linkedHardcoreJar')
+if (linkedHardcoreJar.isPresent()) {
+    def companion = file(linkedHardcoreJar.get())
+    if (!companion.isFile()) {
+        throw new GradleException("linkedHardcoreJar must point to an existing file: ${companion}")
+    }
     dependencies {
-        gametestRuntimeOnly files(providers.gradleProperty('linkedHardcoreJar').get())
+        gametestRuntimeOnly files(companion)
     }
 }
 
@@ -62,7 +89,8 @@ loom {
             source sourceSets.gametest
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest-results.xml"
-            runDir 'build/gametest'
+            if (linkedHardcoreJar.isPresent()) vmArg '-Dsharedvitals.gametest.requireLinkedHardcore=true'
+            runDir project.relativePath(layout.buildDirectory.dir('gametest').get().asFile)
         }
     }
 }

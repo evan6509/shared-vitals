@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class ServerPlayerGameModeMixin {
     @Shadow @Final protected ServerPlayer player;
 
-    @Inject(method = "changeGameModeForPlayer", at = @At("RETURN"))
+    @Inject(method = "changeGameModeForPlayer(Lnet/minecraft/world/level/GameType;)Z", at = @At("RETURN"))
     private void sharedVitals$updateMembership(GameType mode, CallbackInfoReturnable<Boolean> cir) {
         if (cir.getReturnValueZ() && player.connection != null) {
             var server = player.level().getServer();

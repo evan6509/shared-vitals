@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Mixin;
 
 @Mixin(MobEffectInstance.class)
 public abstract class MobEffectInstanceMixin {
-    @WrapMethod(method = "tickServer")
+    @WrapMethod(method = "tickServer(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;Ljava/lang/Runnable;)Z")
     private boolean sharedVitals$tickOnce(ServerLevel level, LivingEntity entity, Runnable onUpdate,
                                           Operation<Boolean> original) {
         if (entity instanceof ServerPlayer player) {
