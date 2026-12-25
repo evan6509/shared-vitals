@@ -41,12 +41,14 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.SavedDataStorage;
+import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.io.IOException;
@@ -1424,7 +1426,8 @@ public final class SharedVitalsGameTests {
         final SharedVitalsSettings settings;
         final boolean originalLinkedMode;
         final List<ServerPlayer> players = new ArrayList<>();
-        final List<EmbeddedChannel> channels = new ArrayList<>();
+        // Vanilla respawn replaces the player entity but keeps its UUID and connection.
+        final Map<UUID, EmbeddedChannel> channels = new LinkedHashMap<>();
 
         Fixture(GameTestHelper helper) {
             this.helper = helper;
@@ -1448,9 +1451,12 @@ public final class SharedVitalsGameTests {
             var profile = new GameProfile(UUID.randomUUID(), "vitals" + players.size());
             var cookie = CommonListenerCookie.createInitial(profile, false);
             var player = new ServerPlayer(server, helper.getLevel(), profile, ClientInformation.createDefault());
+            // Direct placement skips vanilla's spawn search. World origin is solid in 26.3's test world.
+            player.setPos(helper.absoluteVec(new Vec3(1.5, 1, 1.5)));
+            helper.assertFalse(player.isInWall(), "Test players start in open space");
             beforeJoin.accept(player);
             var connection = new Connection(PacketFlow.SERVERBOUND);
-            channels.add(new EmbeddedChannel(connection));
+            channels.put(player.getUUID(), new EmbeddedChannel(connection));
             server.getPlayerList().placeNewPlayer(connection, player, cookie);
             players.add(player);
             DEATHS.putIfAbsent(player.getUUID(), 0);
@@ -1490,7 +1496,7 @@ public final class SharedVitalsGameTests {
 
         int deathFrames() {
             int count = 0;
-            for (var channel : channels) {
+            for (var channel : channels.values()) {
                 Object packet;
                 while ((packet = channel.readOutbound()) != null) {
                     if (packet instanceof ClientboundCustomPayloadPacket custom
@@ -1509,7 +1515,7 @@ public final class SharedVitalsGameTests {
 
         List<Object> takePackets(ServerPlayer player) {
             var packets = new ArrayList<>();
-            var channel = channels.get(players.indexOf(player));
+            var channel = channels.get(player.getUUID());
             Object packet;
             while ((packet = channel.readOutbound()) != null) packets.add(packet);
             return packets;
@@ -1529,7 +1535,7 @@ public final class SharedVitalsGameTests {
             server.getDataStorage().set(SharedVitalsState.TYPE, new SharedVitalsState());
             server.setDifficulty(originalDifficulty, true);
             linkedMode(originalLinkedMode);
-            for (var channel : channels) channel.finishAndReleaseAll();
+            for (var channel : channels.values()) channel.finishAndReleaseAll();
         }
     }
 }
