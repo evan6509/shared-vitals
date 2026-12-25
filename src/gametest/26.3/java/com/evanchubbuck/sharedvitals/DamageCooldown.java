@@ -1,13 +1,14 @@
 package com.evanchubbuck.sharedvitals;
 
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 
 final class DamageCooldown {
-    static int get(Entity entity) {
-        return entity.getInvulnerableTime();
+    // 26.3 split the post-hit cooldown from Entity's separate invulnerability timer.
+    static int get(LivingEntity entity) {
+        return entity.damageCooldownTime;
     }
 
-    static void reset(Entity entity) {
-        entity.setInvulnerableTime(0);
+    static void reset(LivingEntity entity) {
+        entity.damageCooldownTime = 0;
     }
 }
