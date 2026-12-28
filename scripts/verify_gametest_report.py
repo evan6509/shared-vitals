@@ -15,8 +15,12 @@ REQUIRED_TESTS = {
     "natural_regeneration_uses_shared_health_cap",
     "shared_death_and_respawns",
     "world_data_survives_disk_reload",
+    "linked_command_requires_operator_and_installed_mod",
+    "linked_mode_shares_vitals_but_reports_only_original_death",
     "linked_respawns_and_late_arrivals_stay_spectator",
     "ended_linked_world_requires_explicit_standalone_recovery",
+    "actual_linked_hardcore_wait_and_countdown_are_compatible",
+    "actual_linked_wait_respawns_victim_without_reopening_run",
 }
 
 

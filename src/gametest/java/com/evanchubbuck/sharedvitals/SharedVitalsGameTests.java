@@ -3,11 +3,13 @@ package com.evanchubbuck.sharedvitals;
 import com.evanchubbuck.sharedvitals.mixin.FoodDataAccessor;
 import com.mojang.authlib.GameProfile;
 import com.mojang.serialization.JsonOps;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
@@ -1125,7 +1127,7 @@ public final class SharedVitalsGameTests {
             helper.assertTrue(b.isAlive() && b.isSpectator(), "Survivors wait safely in spectator");
             helper.assertTrue(f.state.waitingForTransfer(), "The ended source run is latched");
             if (SharedVitalsSettings.linkedHardcoreInstalled()) {
-                helper.assertValueEqual(f.deathFrames(), 1, "Actual Linked Hardcore sends exactly one PLAYER_DIED frame");
+                helper.assertValueEqual(f.reportedDeaths(), List.of(a.getUUID()), "Only the original death is reported");
             }
         }
         helper.succeed();
@@ -1405,7 +1407,7 @@ public final class SharedVitalsGameTests {
             helper.assertTrue(replacement != a && replacement.isAlive(), "Linked Hardcore uses vanilla respawn for the dead victim");
             helper.assertTrue(replacement.isSpectator() && b.isSpectator(), "Victim and survivors remain spectators");
             helper.assertTrue(f.state.waitingForTransfer(), "Vanilla respawn leaves the source run ended");
-            helper.assertValueEqual(f.deathFrames(), 1, "Wait/respawn produces no second death report");
+            helper.assertValueEqual(f.reportedDeaths(), List.of(a.getUUID()), "Wait/respawn produces no second death report");
         }
         helper.succeed();
     }
@@ -1494,8 +1496,8 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(command(player, command, operator), 0, "Command must be rejected: " + command);
         }
 
-        int deathFrames() {
-            int count = 0;
+        List<UUID> reportedDeaths() {
+            var deaths = new ArrayList<UUID>();
             for (var channel : channels.values()) {
                 Object packet;
                 while ((packet = channel.readOutbound()) != null) {
@@ -1503,14 +1505,25 @@ public final class SharedVitalsGameTests {
                             && custom.payload().type().id().toString().equals("linkedhardcore:main")) {
                         try {
                             byte[] frame = (byte[]) custom.payload().getClass().getMethod("data").invoke(custom.payload());
-                            if (frame.length > 0 && frame[0] == 1) count++;
+                            // Legacy PLAYER_DIED contains a UUID. WORLD_PLAYER_DIED adds a generation ID.
+                            if (frame.length == 0 || (frame[0] != 0x01 && frame[0] != 0x09)) continue;
+                            var payload = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));
+                            try {
+                                deaths.add(payload.readUUID());
+                                if (frame[0] == 0x09) {
+                                    helper.assertFalse(payload.readUtf().isBlank(), "World death reports include a generation ID");
+                                }
+                                helper.assertFalse(payload.isReadable(), "Death report has no trailing data");
+                            } finally {
+                                payload.release();
+                            }
                         } catch (ReflectiveOperationException error) {
                             throw new IllegalStateException(error);
                         }
                     }
                 }
             }
-            return count;
+            return deaths;
         }
 
         List<Object> takePackets(ServerPlayer player) {
