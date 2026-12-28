@@ -1,24 +1,29 @@
 # Shared Vitals
 
-A server-side Fabric mod for Minecraft 26.2 and 26.3 where survival and adventure players
-share health, hunger, absorption hearts, status effects, and death across every dimension.
+A server-side Fabric mod for Minecraft 26.2, 26.3, 26.4, and 26.4.1. Survival and
+adventure players share health, hunger, absorption hearts, status effects, and death
+across every dimension.
 
-**Status:** active development on `codex/development`. Multiplayer client playtesting
-is still needed; the behavior below describes this branch, including changes since v0.1.3.
+Multiplayer client playtesting is still needed. The behavior below describes this branch.
 
 - Mod name: **Shared Vitals**
 - GitHub repository: [shared-vitals](https://github.com/evan6509/shared-vitals)
 - Mod ID: `shared_vitals`
-- Java **25** is required for both targets. Use the mod JAR for your exact Minecraft version.
-- Standalone **26.2** uses Fabric Loader **0.19.3+** and Fabric API **0.154.2+26.2** as its build pin.
-- Standalone **26.3** uses Fabric Loader **0.19.5+** and Fabric API **0.165.0+26.3** as its build pin.
-  The 26.3 port has compile and JAR verification. In-game validation is pending.
+- Java **25** is required. Use the mod JAR for your exact Minecraft version.
+
+| Minecraft | Minimum Fabric Loader | Fabric API build | JAR suffix |
+| --- | --- | --- | --- |
+| 26.2 | 0.19.3 | `0.154.2+26.2` | `+mc26.2.jar` |
+| 26.3 | 0.19.5 | `0.165.0+26.3` | `+mc26.3.jar` |
+| 26.4 | 0.20.1 | `0.169.4+26.4` | `+mc26.4.jar` |
+| 26.4.1 | 0.20.1 | `0.170.1+26.4.1` | `+mc26.4.1.jar` |
 
 ## Download
 
-Open [GitHub Releases](https://github.com/evan6509/shared-vitals/releases) and
-choose the `+mc26.2.jar` or `+mc26.3.jar` asset that matches your exact Minecraft
-version. Each release includes `CHANGELOG.md` and `SHA256SUMS`.
+On [GitHub Releases](https://github.com/evan6509/shared-vitals/releases), choose
+the asset matching the suffix above. If the target hasn't been published yet,
+use the [build instructions](#build). Each release includes `CHANGELOG.md` and
+`SHA256SUMS`.
 
 ## Gameplay
 
@@ -111,10 +116,10 @@ death behavior. Mode changes are refused once a source run has ended, so a
 pending transfer cannot accidentally reopen that world. Enabling requires the
 `linkedhardcore` Fabric mod; startup also rejects an enabled configuration if
 that mod was removed. Your existing Linked Hardcore backend/proxy setup is still
-required. The companion currently targets Minecraft 26.2 and requires Fabric API
-**0.156.0+26.2 or later for Minecraft 26.2**. Install an API version satisfying
-both mods; Shared Vitals' standalone **0.154.2+26.2** pin is insufficient for the
-companion. Linked Hardcore compatibility on Minecraft 26.3 is unverified.
+required. Use a companion JAR for the same Minecraft version and a Fabric API
+version satisfying both mods. On Minecraft 26.2, the companion needs at least
+**0.156.0+26.2**, above the standalone build pin. See the
+[companion checks](docs/DEVELOPMENT.md#linked-hardcore-checks) for test coverage.
 
 To reuse a backend as standalone after a linked run has ended, stop it, set
 `linkedHardcore` to `false` in `config/shared-vitals.json`, and start the backend
@@ -128,18 +133,20 @@ changes between separate, simultaneously active servers.
 
 ## Build
 
-Use JDK 25 and the included Gradle wrapper (Gradle 9.6.1).
+Use JDK 25 and the included Gradle wrapper (Gradle 9.9.4).
 
 ```sh
 ./gradlew --max-workers=2 build
 ./gradlew --max-workers=2 -Pminecraft_version=26.3 build
+./gradlew --max-workers=2 -Pminecraft_version=26.4 build
+./gradlew --max-workers=2 -Pminecraft_version=26.4.1 build
 ```
 
-On Windows, use `gradlew.bat` with the same arguments. The installable JARs are
-`build/libs/shared-vitals-0.1.0+mc26.2.jar` and
-`out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar`. The `-sources.jar` files are for
-development. `SHARED_VITALS_VERSION` overrides the local `0.1.0` version during
-release builds.
+On Windows, use `gradlew.bat` with the same arguments. Minecraft 26.2 is the
+default and writes to `build/libs/`. Other targets write to `out/mc<version>/libs/`,
+for example `out/mc26.4.1/libs/shared-vitals-0.1.0+mc26.4.1.jar`.
+The `-sources.jar` files are for development. `SHARED_VITALS_VERSION` overrides
+the local `0.1.0` version during release builds.
 
 The repository includes headless GameTests and Python release-tool tests. See
 [the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
@@ -153,10 +160,10 @@ Velocity handoff, or a world-reset deployment; those need manual validation.
 Work on `codex/development`. Merge into `main` when you want a release.
 Pushes to `codex/development` and pull requests targeting it or `main` run
 Python release-tool tests, wrapper builds, headless standalone GameTests, and JAR
-verification for both 26.2 and 26.3.
+verification for each Minecraft target.
 
 Every push to `main` triggers the release workflow, including direct commits and
-merges. After both targets pass, it creates a draft GitHub Release, uploads both
+merges. After all targets pass, it creates a draft GitHub Release, uploads all four
 mod JARs, `CHANGELOG.md`, and `SHA256SUMS`, downloads and verifies the assets,
 then publishes.
 A failed upload or verification leaves a draft for retry. Versions are
