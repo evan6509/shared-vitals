@@ -1,0 +1,6 @@
+name: SharedVitals
+main: com.evanchubbuck.sharedvitals.server.SharedVitalsPlugin
+version: '${version}'
+api-version: '26.2'
+folia-supported: true
+description: Survival and adventure players share health, hunger, effects and death.

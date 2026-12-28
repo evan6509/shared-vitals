@@ -59,6 +59,30 @@ jobs:
             python3 scripts/verify_jar.py "$jar" "$version"
             cp "$jar" dist/
           done
+      - name: Build and test the server plugin
+        shell: bash
+        run: |
+          bash gradlew -p server-plugin --no-daemon --max-workers=1 clean build
+          set -euo pipefail
+          mkdir -p dist
+          stage_jar() {
+            local file
+            local jars=()
+            for file in "$1"/*.jar; do
+              [[ -f "$file" ]] || continue
+              case "$file" in
+                *-sources.jar|*-javadoc.jar|*-dev.jar|*-plain.jar|*-tests.jar|*/original-*) continue ;;
+              esac
+              jars+=("$file")
+            done
+            [[ ${#jars[@]} == 1 ]] || { echo "Expected one production JAR in $1, found ${#jars[@]}" >&2; exit 1; }
+            unzip -tq "${jars[0]}"
+            unzip -p "${jars[0]}" "$2" > /dev/null
+            local name=${3:-${jars[0]##*/}}
+            test ! -e "dist/$name"
+            cp "${jars[0]}" "dist/$name"
+          }
+          stage_jar server-plugin/build/libs plugin.yml shared-vitals-server.jar
       - name: Prepare changelog and asset checksums
         shell: bash
         env:
@@ -68,7 +92,7 @@ jobs:
           set -euo pipefail
           read -r -a targets <<< "$MINECRAFT_TARGETS"
           note_targets=()
-          jars=()
+          jars=(shared-vitals-server.jar)
           for minecraft in "${targets[@]}"; do
             note_targets+=(--minecraft-target "$minecraft")
             jars+=("shared-vitals-${SHARED_VITALS_VERSION}+mc${minecraft}.jar")
@@ -87,6 +111,7 @@ jobs:
           done < "$RUNNER_TEMP/published-tags"
           python3 scripts/release_notes.py "$SHARED_VITALS_VERSION" "$GH_REPO" \
             "$GITHUB_SHA" "$previous_tag" "${note_targets[@]}" > dist/CHANGELOG.md
+          printf '\nStandalone server port: put `shared-vitals-server.jar` in `plugins/`.\n' >> dist/CHANGELOG.md
           (cd dist && sha256sum "${jars[@]}" CHANGELOG.md > SHA256SUMS)
       - name: Publish verified release
         shell: bash

@@ -1,0 +1,205 @@
+package com.evanchubbuck.sharedvitals.server;
+
+import org.bukkit.Difficulty;
+import org.bukkit.GameMode;
+import org.bukkit.entity.Player;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityExhaustionEvent;
+import org.bukkit.event.entity.EntityRegainHealthEvent;
+import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.Plugin;
+import org.junit.jupiter.api.Test;
+
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class SharingTest {
+    private final Map<Player, Runnable> tasks = new IdentityHashMap<>();
+    private final Sharing sharing = new Sharing(new Platform(mock(Plugin.class)) {
+        @Override Runnable watch(Player player, Runnable tick, Runnable retired) {
+            tasks.put(player, tick);
+            return () -> tasks.remove(player);
+        }
+    });
+    private final PlayerState a = new PlayerState(), b = new PlayerState();
+
+    private void join(PlayerState state) {
+        var event = new PlayerJoinEvent(state.player, null);
+        state.onDeath = () -> state.die(sharing);
+        sharing.join(event);
+    }
+
+    private void tick(PlayerState... players) {
+        for (var state : players) tasks.get(state.player).run();
+    }
+
+    @Test void onePackagedJarAndOneApi() throws Exception {
+        assertTrue(Sharing.class.getProtectionDomain().getCodeSource().getLocation().getPath().endsWith(".jar"));
+        assertEquals(1, java.util.Collections.list(getClass().getClassLoader().getResources("org/bukkit/Server.class")).size());
+        var platform = Platform.create(mock(Plugin.class));
+        boolean spigot = System.getProperty("platform").startsWith("Spigot");
+        assertEquals(spigot ? "Platform" : "RegionPlatform", platform.getClass().getSimpleName());
+    }
+
+    @Test void mergeConcurrentDamageHealingAndExhaustionWithoutFeedback() {
+        a.absorption = 4;
+        a.exhaustion = 3;
+        a.food = 12;
+        join(a);
+        join(b);
+        assertEquals(4, b.absorption);
+        assertEquals(12, b.food);
+        assertEquals(0, b.exhaustion);
+        a.absorption = b.absorption = 0;
+        a.health -= 2;
+        b.health -= 3;
+        b.food += 4;
+        b.saturation += 3;
+        a.exhaustion += .5f;
+        b.exhaustion += 1;
+        tick(a, b, a);
+        assertEquals(11, a.health);
+        assertEquals(11, b.health);
+        assertEquals(16, a.food);
+        assertEquals(8, a.saturation);
+        assertEquals(4.5f, a.exhaustion);
+        a.saturation--;
+        a.exhaustion -= 4;
+        b.health += 3;
+        a.health += 1;
+        tick(b, a, b, a, b);
+        assertEquals(15, a.health);
+        assertEquals(15, b.health);
+        assertEquals(7, b.saturation);
+        assertEquals(.5f, a.exhaustion);
+        assertEquals(0, b.exhaustion);
+    }
+
+    @Test void exclusionRejoinQuitFlushAndCap() {
+        a.health = 17;
+        join(a);
+        b.mode = GameMode.CREATIVE;
+        join(b);
+        assertEquals(20, b.health);
+        b.mode = GameMode.ADVENTURE;
+        b.max = 14;
+        b.health = 8;
+        tick(b, a);
+        assertEquals(14, b.health);
+        assertEquals(14, a.health);
+        b.mode = GameMode.SPECTATOR;
+        b.health = 3;
+        tick(b);
+        a.health = 16;
+        tick(a);
+        assertEquals(16, a.health);
+        var stale = tasks.get(a.player);
+        a.health = 11;
+        var quit = new PlayerQuitEvent(a.player, null);
+        sharing.quit(quit);
+        assertTrue(tasks.containsKey(b.player));
+        assertFalse(tasks.containsKey(a.player));
+        a.health = 1;
+        stale.run();
+        b.mode = GameMode.SURVIVAL;
+        tick(b);
+        assertEquals(11, b.health);
+        sharing.close();
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test void realDeathLatePropagationAndFirstRespawnOnly() {
+        a.food = 7;
+        a.absorption = 2;
+        join(a);
+        join(b);
+        a.die(sharing);
+        var late = new PlayerState();
+        join(late);
+        assertEquals(1, late.deaths);
+        a.respawn(sharing);
+        tick(a);
+        assertEquals(20, a.health);
+        assertEquals(20, a.food);
+        assertEquals(5, a.saturation);
+        assertEquals(0, a.absorption);
+        a.health = 13;
+        tick(a, b, b, a);
+        assertEquals(1, b.deaths);
+        assertEquals(13, a.health);
+        b.respawn(sharing);
+        tick(b, a);
+        assertEquals(13, b.health);
+        assertEquals(0, b.absorption);
+    }
+
+    @Test void combinedNonlethalHitsKillExactlyOnce() {
+        join(a);
+        join(b);
+        a.health = 7;
+        b.health = 8;
+        tick(a, b, a, b, a);
+        assertEquals(1, a.deaths);
+        assertEquals(1, b.deaths);
+    }
+
+    @Test void onePeriodicSourceAndNormalDirectChanges() {
+        join(a);
+        join(b);
+        for (var cause : EntityDamageEvent.DamageCause.values()) {
+            var event = mock(EntityDamageEvent.class);
+            when(event.getEntity()).thenReturn(b.player);
+            when(event.getCause()).thenReturn(cause);
+            sharing.damage(event);
+            boolean periodic = switch (cause) {
+                case POISON, WITHER, STARVATION -> true;
+                default -> false;
+            };
+            verify(event, times(periodic ? 1 : 0)).setCancelled(true);
+        }
+        for (var reason : EntityRegainHealthEvent.RegainReason.values()) {
+            var event = new EntityRegainHealthEvent(b.player, 1, reason);
+            sharing.heal(event);
+            assertEquals(switch (reason) {
+                case REGEN, SATIATED, MAGIC_REGEN -> true;
+                default -> false;
+            }, event.isCancelled());
+        }
+        for (var reason : EntityExhaustionEvent.ExhaustionReason.values()) {
+            var event = new EntityExhaustionEvent(b.player, reason, 1);
+            sharing.exhaustion(event);
+            assertEquals(switch (reason) {
+                case REGEN, HUNGER_EFFECT -> true;
+                default -> false;
+            }, event.isCancelled());
+        }
+        a.mode = GameMode.SPECTATOR;
+        tick(a);
+        var heal = new EntityRegainHealthEvent(b.player, 1, EntityRegainHealthEvent.RegainReason.SATIATED);
+        sharing.heal(heal);
+        assertFalse(heal.isCancelled());
+    }
+
+    @Test void peacefulPassiveFoodTicksOnceButEatingStillCounts() {
+        when(b.world.getDifficulty()).thenReturn(Difficulty.PEACEFUL);
+        a.food = 10;
+        join(a);
+        join(b);
+        a.food++;
+        b.food++;
+        tick(b, a, b);
+        assertEquals(11, b.food);
+        var event = mock(FoodLevelChangeEvent.class);
+        when(event.getEntity()).thenReturn(b.player);
+        when(event.getFoodLevel()).thenReturn(15);
+        sharing.food(event);
+        b.food += 4;
+        tick(b, a);
+        assertEquals(15, a.food);
+    }
+}
