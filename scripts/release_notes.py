@@ -25,7 +25,10 @@ def notes(version: str, repository: str, target: str, previous: str = "", *,
 
     log = git("log", "--no-merges", "--reverse", "--format=%H%x09%s", revision_range, "--")
     url = f"https://github.com/{repository}"
-    minecraft_versions = " and ".join(minecraft_targets)
+    if len(minecraft_targets) > 2:
+        minecraft_versions = ", ".join(minecraft_targets[:-1]) + ", and " + minecraft_targets[-1]
+    else:
+        minecraft_versions = " and ".join(minecraft_targets)
     lines = [f"# What's new in {version}", "", f"Minecraft {minecraft_versions} · Fabric · Java 25", ""]
     for entry in log.splitlines():
         commit, subject = entry.split("\t", 1)

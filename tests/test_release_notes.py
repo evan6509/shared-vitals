@@ -42,6 +42,11 @@ class ReleaseNotesTests(unittest.TestCase):
         output = release_notes.notes("0.1.1", "owner/shared-vitals", self.first, minecraft_targets=("26.2", "26.3"))
         self.assertIn("Minecraft 26.2 and 26.3 · Fabric · Java 25", output)
 
+    def test_release_header_keeps_patch_targets_distinct(self):
+        output = release_notes.notes("0.1.1", "owner/shared-vitals", self.first,
+                                     minecraft_targets=("26.2", "26.3", "26.4", "26.4.1"))
+        self.assertIn("Minecraft 26.2, 26.3, 26.4, and 26.4.1 · Fabric · Java 25", output)
+
     def test_release_range_and_target_are_exact(self):
         target = self.commit("Share player hunger")
         self.commit("Later unreleased work")

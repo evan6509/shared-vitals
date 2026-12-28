@@ -21,7 +21,7 @@ jobs:
     env:
       TARGET_RESULT: ${{ needs.target.result }}
     steps:
-      - name: Require both target builds
+      - name: Require all target builds
         run: test "$TARGET_RESULT" = success
 
   target:
@@ -36,6 +36,10 @@ jobs:
             build_dir: build
           - minecraft: '26.3'
             build_dir: out/mc26.3
+          - minecraft: '26.4'
+            build_dir: out/mc26.4
+          - minecraft: '26.4.1'
+            build_dir: out/mc26.4.1
     env:
       MINECRAFT_VERSION: ${{ matrix.minecraft }}
       BUILD_DIR: ${{ matrix.build_dir }}
