@@ -21,9 +21,9 @@ version = "${releaseVersion}+mc${minecraftVersion}"
 group = 'com.evanchubbuck.sharedvitals'
 base { archivesName = 'shared-vitals' }
 
-// Keep the existing 26.2 output path and isolate 26.3 outputs, including clean and GameTests.
-if (minecraftVersion == '26.3') {
-    layout.buildDirectory.set(layout.projectDirectory.dir('out/mc26.3'))
+// Keep the existing 26.2 output path and isolate each other target's clean and GameTests.
+if (minecraftVersion != '26.2') {
+    layout.buildDirectory.set(layout.projectDirectory.dir("out/mc${minecraftVersion}"))
 }
 
 repositories { mavenCentral() }
@@ -59,7 +59,8 @@ jar { from('LICENSE') }
 
 sourceSets {
     gametest {
-        java.srcDir "src/gametest/${minecraftVersion}/java"
+        // The post-hit cooldown moved to LivingEntity in 26.3.
+        java.srcDir minecraftVersion == '26.2' ? 'src/gametest/26.2/java' : 'src/gametest/26.3/java'
         compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
         runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
     }
