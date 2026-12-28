@@ -1,12 +1,12 @@
 package com.evanchubbuck.sharedvitals;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.Permissions;
 import org.slf4j.LoggerFactory;
 
@@ -17,14 +17,14 @@ public final class SharedVitalsCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("sharedvitals")
-                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
                 .executes(context -> status(context.getSource()))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
                 .then(Commands.literal("recoverstandalone").executes(context -> recoverStandalone(context.getSource())))
                 .then(Commands.literal("linkedhardcore")
                         .executes(context -> status(context.getSource()))
-                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(context ->
-                                configure(context.getSource(), BoolArgumentType.getBool(context, "enabled"))))));
+                        .then(Commands.literal("true").executes(context -> configure(context.getSource(), true)))
+                        .then(Commands.literal("false").executes(context -> configure(context.getSource(), false)))));
     }
 
     private static int configure(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {

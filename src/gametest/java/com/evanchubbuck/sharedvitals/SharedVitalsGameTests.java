@@ -2,7 +2,6 @@ package com.evanchubbuck.sharedvitals;
 
 import com.evanchubbuck.sharedvitals.mixin.FoodDataAccessor;
 import com.mojang.authlib.GameProfile;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.JsonOps;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -1201,7 +1200,7 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
-    public void endedLinkedWorldRequiresExplicitStandaloneRecovery(GameTestHelper helper) throws Exception {
+    public void endedLinkedWorldRequiresExplicitStandaloneRecovery(GameTestHelper helper) {
         try (var f = new Fixture(helper)) {
             var a = f.player();
             a.getFoodData().setFoodLevel(8);
@@ -1232,9 +1231,10 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
-    public void linkedCommandRequiresOperatorAndInstalledMod(GameTestHelper helper) throws Exception {
+    public void linkedCommandRequiresOperatorAndInstalledMod(GameTestHelper helper) {
         try (var f = new Fixture(helper)) {
             var a = f.player();
+            f.expectCommandFailure(a, "sharedvitals status", false);
             f.expectCommandFailure(a, "sharedvitals linkedhardcore true", false);
             helper.assertFalse(f.settings.linkedHardcore(), "Non-operators cannot change the setting");
             helper.assertValueEqual(f.command(a, "sharedvitals status", true), 1, "Operators can inspect status");
@@ -1479,19 +1479,19 @@ public final class SharedVitalsGameTests {
             }
         }
 
-        int command(ServerPlayer player, String command, boolean operator) throws CommandSyntaxException {
-            var source = player.createCommandSourceStack().withPermission(
-                    operator ? LevelBasedPermissionSet.GAMEMASTER : PermissionSet.NO_PERMISSIONS);
-            return server.getCommands().getDispatcher().execute(command, source);
+        int command(ServerPlayer player, String command, boolean operator) {
+            // Use the server's parser and executor on every target. A permission denial
+            // can reject the command during parsing, before a result callback runs.
+            int[] result = {0};
+            var source = player.createCommandSourceStack()
+                    .withPermission(operator ? LevelBasedPermissionSet.GAMEMASTER : PermissionSet.NO_PERMISSIONS)
+                    .withCallback((success, value) -> result[0] = success ? value : 0);
+            server.getCommands().performPrefixedCommand(source, command);
+            return result[0];
         }
 
-        void expectCommandFailure(ServerPlayer player, String command, boolean operator) throws CommandSyntaxException {
-            try {
-                command(player, command, operator);
-                throw helper.assertionException("Command unexpectedly succeeded: " + command);
-            } catch (CommandSyntaxException expected) {
-                // Required permission, missing companion mod, or ended-run guard rejected it.
-            }
+        void expectCommandFailure(ServerPlayer player, String command, boolean operator) {
+            helper.assertValueEqual(command(player, command, operator), 0, "Command must be rejected: " + command);
         }
 
         int deathFrames() {

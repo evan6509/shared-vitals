@@ -19,8 +19,11 @@ public abstract class FoodDataMixin {
         }
     }
 
-    @WrapOperation(method = "tick(Lnet/minecraft/server/level/ServerPlayer;)V", require = 2,
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;isHurt()Z"))
+    // Both slow and saturated regeneration use isHurt before 26.4 and canHealNaturally since.
+    @WrapOperation(method = "tick(Lnet/minecraft/server/level/ServerPlayer;)V", require = 2, at = {
+            @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;isHurt()Z"),
+            @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;canHealNaturally()Z")
+    })
     private boolean sharedVitals$regenerateBelowSharedCap(ServerPlayer player, Operation<Boolean> original) {
         var state = SharedVitalsState.get(player.level().getServer());
         return state.needsFoodHealing((FoodData) (Object) this, original.call(player));
