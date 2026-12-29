@@ -5,15 +5,27 @@ import org.bukkit.potion.PotionEffect;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
+
+import static com.evanchubbuck.sharedvitals.server.Vitals.ABSORPTION;
 
 /** One serial order for changes from all regions. Never access a player or dispatch events under this lock. */
 final class Pool {
+    private static final String HEALTH_BOOST = "minecraft:health_boost";
+
     static final class Member {
-        private boolean doomed;
+        private final UUID id;
+        private long absorptionRevision;
+
+        Member(UUID id) { this.id = id; }
     }
 
     private final LinkedHashMap<Member, Double> living = new LinkedHashMap<>();
     private final Map<String, PotionEffect> effects = new HashMap<>();
+    // Pending deaths belong to profiles, not scheduler sessions. Retirements can happen
+    // before a region has delivered setHealth(0), even after a teammate respawns.
+    private final Map<UUID, Long> pendingDeaths = new HashMap<>();
+    private long life, absorptionRevision;
     private boolean initialized, dead;
     private double health, absorption;
     private int food;
@@ -21,7 +33,6 @@ final class Pool {
 
     synchronized void leave(Member member) {
         living.remove(member);
-        member.doomed = false;
     }
 
     synchronized boolean follower(Member member) {
@@ -29,48 +40,74 @@ final class Pool {
     }
 
     synchronized void death(Member member) {
-        // The first respawn can precede delivery of a previous death to another region.
-        // A late death callback must never kill that new life.
-        if (!member.doomed) {
-            member.doomed = true;
+        Long owed = pendingDeaths.remove(member.id);
+        if (owed != null && owed != life) return;
+        if (!dead) {
             endLife();
+            pendingDeaths.remove(member.id); // The original victim has already died.
         }
     }
 
     private void endLife() {
         dead = true;
-        for (var member : living.keySet()) member.doomed = true;
+        for (var member : living.keySet()) pendingDeaths.putIfAbsent(member.id, life);
         living.clear();
         effects.clear();
+    }
+
+    private static int boostLevel(Map<String, PotionEffect> effects) {
+        var boost = effects.get(HEALTH_BOOST);
+        return boost == null ? 0 : boost.getAmplifier() + 1;
+    }
+
+    synchronized void confirmMaximum(Member member, Vitals target, double maximum) {
+        // A different region may have raised the boost again while this target was being applied.
+        if (boostLevel(target.effects()) != boostLevel(effects)) return;
+        var cached = living.get(member);
+        if (cached != null && cached != maximum) {
+            // Removing a private boost can lower a finite cap before the next damage sample.
+            living.put(member, maximum);
+            health = Math.min(health, maximum);
+        }
     }
 
     synchronized Vitals update(Member member, Vitals last, Vitals now, double maximum,
                                boolean respawn, boolean peacefulRefill) {
         if (respawn) {
-            member.doomed = false;
             living.remove(member);
-            if (dead) {
+            if (dead && !pendingDeaths.containsKey(member.id)) {
+                life++;
                 reset(new Vitals(maximum, 0, 20, 5, 0, Map.of()));
             }
         }
-        if (dead || member.doomed) {
-            member.doomed = true;
-            return null;
-        }
+        if (dead) pendingDeaths.putIfAbsent(member.id, life);
+        if (pendingDeaths.containsKey(member.id)) return null;
         if (!initialized) reset(now);
+        int previousBoost = boostLevel(effects);
         var previousMax = living.put(member, maximum);
         boolean leader = living.firstEntry().getKey() == member;
         if (previousMax != null && last != null) {
             // Each region may still be displaying an older total. Only merge what
             // actually changed since the last local write, including vanilla clamps.
             health += now.health() - Math.min(last.health(), maximum);
+            long previousRevision = absorptionRevision;
+            boolean currentGrant = member.absorptionRevision == previousRevision;
+            mergeEffects(last.effects(), now.effects(), leader, currentGrant);
             double hearts = now.absorption() - last.absorption();
-            if (hearts > 0) {
+            boolean refreshed = previousRevision != absorptionRevision && now.effects().containsKey(ABSORPTION);
+            if (refreshed) {
+                // The old grant may already have expired elsewhere. Even a smaller replacement
+                // is a new supply, so its difference from the old grant cannot deal damage.
+                absorption = now.absorption();
+            } else if (hearts > 0) {
                 absorption = Math.max(absorption, now.absorption());
+                absorptionRevision++;
             } else if (hearts < 0) {
-                if (last.effects().containsKey("minecraft:absorption")
-                        && !now.effects().containsKey("minecraft:absorption")) {
-                    absorption = Math.min(absorption, now.absorption());
+                if (last.effects().containsKey(ABSORPTION) && !now.effects().containsKey(ABSORPTION)) {
+                    // Ignore an older grant's expiry, or a follower expiring ahead of the leader.
+                    if (currentGrant && !effects.containsKey(ABSORPTION)) {
+                        absorption = Math.min(absorption, now.absorption());
+                    }
                 } else {
                     // Two victims may both have spent the same golden hearts.
                     absorption += hearts;
@@ -87,8 +124,15 @@ final class Pool {
             food = Math.clamp(food + eaten, 0, 20);
             saturation = Math.clamp(saturation + gained, 0, food);
             exhaustion = Math.clamp(exhaustion + (now.exhaustion() - last.exhaustion()), 0, 40);
-            mergeEffects(last.effects(), now.effects(), leader);
         }
+        member.absorptionRevision = absorptionRevision;
+        int boost = boostLevel(effects);
+        if (boost > previousBoost) {
+            // The old caps would discard healing received together with the boost. Validate
+            // them on each region after it has applied the new effect.
+            living.replaceAll((owner, cap) -> owner == member ? maximum : Double.POSITIVE_INFINITY);
+        }
+        if (boostLevel(now.effects()) < boost) living.put(member, Double.POSITIVE_INFINITY);
         for (double cap : living.values()) health = Math.min(health, cap);
         if (health <= 0) {
             endLife();
@@ -101,6 +145,7 @@ final class Pool {
 
     private void reset(Vitals seed) {
         initialized = true;
+        absorptionRevision++;
         dead = false;
         health = seed.health();
         absorption = seed.absorption();
@@ -111,13 +156,16 @@ final class Pool {
         effects.putAll(seed.effects());
     }
 
-    private void mergeEffects(Map<String, PotionEffect> last, Map<String, PotionEffect> now, boolean leader) {
+    private void mergeEffects(Map<String, PotionEffect> last, Map<String, PotionEffect> now,
+                              boolean leader, boolean currentGrant) {
         last.forEach((key, old) -> {
+            if (key.equals(ABSORPTION) && !currentGrant) return;
             var shared = effects.get(key);
             if (!now.containsKey(key) && Vitals.sameKind(shared, old)
                     && shared.getDuration() <= old.getDuration() + 2
                     && (leader || old.isInfinite() || old.getDuration() > 1)) {
                 effects.remove(key);
+                if (key.equals(ABSORPTION)) absorptionRevision++;
             }
         });
         now.forEach((key, current) -> {
@@ -125,7 +173,9 @@ final class Pool {
             var shared = effects.get(key);
             if (!Vitals.sameKind(current, old) || current.getDuration() > old.getDuration()) {
                 effects.put(key, current);
-            } else if (leader && Vitals.sameKind(shared, old) && shared.getDuration() <= old.getDuration() + 2) {
+                if (key.equals(ABSORPTION)) absorptionRevision++;
+            } else if (leader && (currentGrant || !key.equals(ABSORPTION))
+                    && Vitals.sameKind(shared, old) && shared.getDuration() <= old.getDuration() + 2) {
                 // An unchanged follower must not restore a removed effect or rewind its clock.
                 effects.put(key, current);
             }

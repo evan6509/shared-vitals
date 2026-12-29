@@ -16,6 +16,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -39,9 +40,10 @@ final class Sharing implements Listener {
 
     private final class Session {
         final Player player;
-        final Pool.Member member = new Pool.Member();
+        volatile Pool.Member member;
         volatile Runnable cancel = () -> {};
         volatile boolean respawn;
+        WeakReference<PlayerDeathEvent> lastDeath = new WeakReference<>(null);
         Vitals last;
         boolean fed, applying;
 
@@ -49,14 +51,20 @@ final class Sharing implements Listener {
             this.player = player;
         }
 
+        // watch() and retirement can run outside the owning region. Read the UUID only on it.
+        Pool.Member member() {
+            if (member == null) member = new Pool.Member(player.getUniqueId());
+            return member;
+        }
+
         void retire() {
-            if (sessions.remove(player, this)) pool.leave(member);
+            if (sessions.remove(player, this) && member != null) pool.leave(member);
         }
 
         void tick() {
             if (sessions.get(player) != this || !platform.owns(player) || !player.isOnline()) return;
             if (!eligible(player)) {
-                pool.leave(member);
+                if (member != null) pool.leave(member);
                 last = null;
                 respawn = fed = false;
                 return;
@@ -71,6 +79,7 @@ final class Sharing implements Listener {
                     player.setHealth(0);
                 } else {
                     target.apply(player, observed);
+                    pool.confirmMaximum(member, target, player.getMaxHealth());
                     // Read back floats, absorption capacity and any plugin vetoes.
                     last = Vitals.read(player);
                 }
@@ -83,7 +92,7 @@ final class Sharing implements Listener {
             boolean peaceful = !fed && last != null
                     && (observed.food() > last.food() || observed.saturation() > last.saturation())
                     && player.getWorld().getDifficulty() == Difficulty.PEACEFUL;
-            var target = pool.update(member, last, observed, player.getMaxHealth(), respawn, peaceful);
+            var target = pool.update(member(), last, observed, player.getMaxHealth(), respawn, peaceful);
             fed = respawn = false;
             return target;
         }
@@ -136,7 +145,11 @@ final class Sharing implements Listener {
         var player = event.getEntity();
         var session = sessions.get(player);
         if (session != null && platform.owns(player) && eligible(player)) {
-            pool.death(session.member);
+            // Folia can respawn and die again before the next sample without a respawn event.
+            // Only duplicate delivery of this same event should be ignored.
+            if (session.lastDeath.get() == event) return;
+            session.lastDeath = new WeakReference<>(event);
+            pool.death(session.member());
             // Folia can restore the same entity without a Bukkit respawn event.
             // The next living tick completes this transition on its new owner.
             session.respawn = true;

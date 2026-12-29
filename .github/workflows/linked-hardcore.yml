@@ -1,0 +1,56 @@
+name: Linked Hardcore compatibility
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linked:
+    name: Linked Hardcore on Minecraft ${{ matrix.minecraft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        minecraft: ['26.2', '26.3']
+    env:
+      MC: ${{ matrix.minecraft }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: evan6509/linked-hardcore
+          ref: ebcc2c180ee2ba038e4bb61f82958556d5b5bbe9
+          path: companion
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - name: Build pinned companion
+        working-directory: companion
+        run: ./gradlew --no-daemon --max-workers=2 -Pminecraft_version="$MC" -Pmod_version=0.1.42 :fabric-mod:jar
+      - name: Test real death reports and transfer hooks
+        shell: bash
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ "$MC" == '26.2' ]]; then
+            extra+=(-Pfabric_version=0.156.0+26.2)
+            jar=companion/fabric-mod/build/libs/fabric-mod-0.1.42.jar
+            report=build/gametest-results.xml
+          else
+            jar="companion/fabric-mod/build/$MC/libs/fabric-mod-mc$MC-0.1.42.jar"
+            report="out/mc$MC/gametest-results.xml"
+          fi
+          rm -f "$report"
+          ./gradlew --no-daemon --max-workers=2 -Pminecraft_version="$MC" \
+            -PlinkedHardcoreJar="$jar" "${extra[@]}" runGametest
+          python3 scripts/verify_gametest_report.py --linked "$report"

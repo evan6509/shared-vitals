@@ -38,6 +38,7 @@ class SpigotLoaderTest {
         var a = mock(Player.class);
         var b = mock(Player.class);
         for (var player : List.of(a, b)) {
+            when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
             when(player.isOnline()).thenReturn(true);
             when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
             when(player.getMaxHealth()).thenReturn(20d);

@@ -136,6 +136,48 @@ class FoliaTest {
         assertEquals(12, replacement.state.health);
     }
 
+    @Test void retiredPlayerStillOwesDeathOnAnotherRegion() throws Exception {
+        var a = new User(west);
+        var b = new User(east);
+        a.tick();
+        b.tick();
+        west.submit(() -> a.state.die(sharing)).get();
+        b.retire();
+        a.state.health = 20;
+        a.tick();
+        a.state.health = 12;
+        a.tick();
+        var replacement = new User(west);
+        replacement.state.id = b.state.id;
+        replacement.tick();
+        assertEquals(1, replacement.state.deaths);
+        replacement.migrate(east);
+        replacement.state.health = 20;
+        replacement.tick();
+        a.tick();
+        assertEquals(12, replacement.state.health);
+        assertEquals(12, a.state.health);
+        assertEquals(1, replacement.state.deaths);
+    }
+
+    @Test void asyncRespawnAndDeathBeforeAnotherLivingSample() throws Exception {
+        var a = new User(west);
+        var b = new User(east);
+        a.tick();
+        b.tick();
+        west.submit(() -> a.state.die(sharing)).get();
+        a.state.health = 20;
+        a.tick();
+        b.tick();
+        assertEquals(1, b.state.deaths);
+        east.submit(() -> {
+            b.state.health = 20; // Folia restored health without a Bukkit respawn event.
+            b.state.die(sharing);
+        }).get();
+        a.tick();
+        assertEquals(1, a.state.deaths);
+    }
+
     @Test void deathWhileOtherRegionIsPaused() throws Exception {
         var a = new User(west);
         var b = new User(east);
