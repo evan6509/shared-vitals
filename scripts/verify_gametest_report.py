@@ -19,23 +19,39 @@ REQUIRED_TESTS = {
     "linked_mode_shares_vitals_but_reports_only_original_death",
     "linked_respawns_and_late_arrivals_stay_spectator",
     "ended_linked_world_requires_explicit_standalone_recovery",
+    "peaceful_fractional_saturation_survives_save",
+    "stale_dead_player_cannot_change_next_life",
+    "lethal_damage_fires_once_per_member",
+    "credits_return_delivers_pending_death_once",
+    "credits_disconnect_persists_death_until_same_profile_rejoins",
+    "same_profile_reconnect_adopts_spent_pool",
+    "infinite_effect_clock_survives_handoff_and_reload",
+    "shared_sound_respects_range_and_source",
+}
+LINKED_PREFIX = "shared_vitals_tests:linked_hardcore_game_tests_"
+LINKED_TESTS = {
+    "linked_startup_before_first_standalone_respawn",
+    "linked_mode_defers_historical_standalone_death",
     "actual_linked_hardcore_wait_and_countdown_are_compatible",
     "actual_linked_wait_respawns_victim_without_reopening_run",
 }
 
 
-def verify(path: Path) -> None:
+def verify(path: Path, linked: bool = False) -> None:
+    required = {TEST_PREFIX + name for name in REQUIRED_TESTS}
+    if linked:
+        required.update(LINKED_PREFIX + name for name in LINKED_TESTS)
     passed = set()
     for case in ElementTree.parse(path).iter("testcase"):
         name = case.get("name", "")
-        if not name.startswith(TEST_PREFIX):
+        if not name.startswith((TEST_PREFIX, LINKED_PREFIX)):
             continue
         if case.find("skipped") is not None:
             continue
         if case.find("failure") is not None or case.find("error") is not None:
             raise ValueError(f"Shared Vitals GameTest failed: {name}")
-        passed.add(name.removeprefix(TEST_PREFIX))
-    missing = REQUIRED_TESTS - passed
+        passed.add(name)
+    missing = required - passed
     if missing:
         raise ValueError(f"Missing completed Shared Vitals GameTests: {', '.join(sorted(missing))}")
     print(f"Verified {len(passed)} Shared Vitals GameTests in {path}")
@@ -44,8 +60,9 @@ def verify(path: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--linked", action="store_true", help="Require actual Linked Hardcore integration tests")
     args = parser.parse_args()
     try:
-        verify(args.report)
+        verify(args.report, args.linked)
     except (OSError, ElementTree.ParseError, ValueError) as error:
         parser.exit(1, f"{error}\n")

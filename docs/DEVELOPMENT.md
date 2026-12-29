@@ -51,6 +51,11 @@ reloads. The report paths are `build/gametest-results.xml` for 26.2 and
 `out/mc<version>/gametest-results.xml` for later targets. Test code is excluded
 from the installable mod JAR.
 
+The disk tests use temporary directories and cover Peaceful saturation above 20,
+the timing of infinite effects, and deaths deferred during End credits. Other
+cases reconnect the same UUID with stale values, count each death in a lethal
+three-player hit, and tick a dead teammate after the next life begins.
+
 Hurt feedback tests inspect outbound vanilla damage-event and camera-animation
 packets, including cross-dimension delivery, excluded game modes, absorption,
 rejected hits, and ordinary health synchronization. They also check that feedback
@@ -98,14 +103,18 @@ adventure. The command is available only for an ended world with integration
 disabled.
 
 Supply a matching Linked Hardcore Fabric JAR to exercise the real wait and
-countdown hooks. The tests check that exactly one death report names the
-original victim, including after respawn. They recognize the legacy
-`PLAYER_DIED` format and the newer `WORLD_PLAYER_DIED` format with a world
-generation ID. This example uses the 26.4.1 companion build.
+countdown hooks. Tests decode both `PLAYER_DIED` and `WORLD_PLAYER_DIED` and
+check for exactly one report naming the original victim, even after respawn.
+Use `--linked` when verifying this report. A standalone report omits the four
+companion tests and fails this stricter check. The suite covers command and
+startup activation with a pending standalone death. The affected player waits
+in spectator and generates no death report in the linked run. The tests also
+check the client game-mode packets and activation before any standalone respawn.
 
 ```sh
 ./gradlew --no-daemon --max-workers=2 -Pminecraft_version=26.4.1 runGametest \
-  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/26.4.1/libs/fabric-mod-mc26.4.1-0.1.0.jar
+  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/26.4.1/libs/fabric-mod-mc26.4.1-0.1.42.jar
+python3 scripts/verify_gametest_report.py --linked out/mc26.4.1/gametest-results.xml
 ```
 
 On 26.2, override the standalone Fabric API pin to meet the companion minimum.
@@ -113,13 +122,13 @@ On 26.2, override the standalone Fabric API pin to meet the companion minimum.
 ```sh
 ./gradlew --no-daemon --max-workers=2 runGametest \
   -Pfabric_version=0.156.0+26.2 \
-  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/libs/fabric-mod-0.1.0.jar
+  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/libs/fabric-mod-0.1.42.jar
+python3 scripts/verify_gametest_report.py --linked build/gametest-results.xml
 ```
 
-The companion JAR is an optional test runtime dependency. Standalone runs exercise
-the linked-state tests and skip actual-companion assertions. If you set
-`-PlinkedHardcoreJar`, the path must exist and the two companion tests require
-Fabric to load `linkedhardcore`. The optional transfer mixin targets Linked Hardcore's
+The companion JAR is a test runtime dependency only. The build checks its path
+and the integration tests require Fabric to load `linkedhardcore`.
+The optional transfer mixin targets Linked Hardcore's
 `TransferCountdown.waitForServer(MinecraftServer)` and
 `TransferCountdown.start(MinecraftServer)`. No protocol opcodes or proxy state
 files are modified.
@@ -142,6 +151,10 @@ tests do not establish client behavior or compatibility with other mods.
 `.github/workflows/ci.yml` checks development pushes and pull requests targeting
 `main` or `codex/development`. Each Minecraft job builds its target, runs
 headless standalone GameTests, and verifies the gameplay report and installable JAR.
+
+Both workflows also require `.github/workflows/linked-hardcore.yml`. It builds
+a pinned companion revision per target and checks the linked GameTest reports
+in separate jobs with read-only permissions.
 
 `.github/workflows/release.yml` runs on pushes to `main` only. Once all targets
 pass the same build and gameplay checks, it creates a draft, uploads the assets,

@@ -21,17 +21,20 @@ import java.util.Set;
 public final class SharedEffects {
     public static final Codec<SharedEffects> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.BOOL.fieldOf("initialized").forGetter(state -> state.initialized),
-            MobEffectInstance.CODEC.listOf().fieldOf("active").forGetter(state -> new ArrayList<>(state.active.values()))
+            MobEffectInstance.CODEC.listOf().fieldOf("active").forGetter(state -> new ArrayList<>(state.active.values())),
+            Codec.INT.optionalFieldOf("activeTicks", 0).forGetter(state -> state.activeTicks)
     ).apply(instance, SharedEffects::new));
 
     private boolean initialized;
+    private int activeTicks;
     private final Map<Holder<MobEffect>, MobEffectInstance> active = new LinkedHashMap<>();
     private final Set<Holder<MobEffect>> ticked = new HashSet<>();
     private boolean applying;
 
     public SharedEffects() { }
 
-    private SharedEffects(boolean initialized, List<MobEffectInstance> effects) {
+    private SharedEffects(boolean initialized, List<MobEffectInstance> effects, int activeTicks) {
+        this.activeTicks = activeTicks;
         this.initialized = initialized;
         for (var effect : effects) active.put(effect.getEffect(), effect);
     }
@@ -94,9 +97,16 @@ public final class SharedEffects {
 
     public void startTick() { ticked.clear(); }
 
-    public boolean claimTick(MobEffectInstance effect) { return ticked.add(effect.getEffect()); }
+    public int activeTicks() { return activeTicks; }
+
+    public boolean claimTick(MobEffectInstance effect) {
+        // Advance only when a leader actually ticks an effect. Disconnects pause the clock.
+        if (ticked.isEmpty()) activeTicks++;
+        return ticked.add(effect.getEffect());
+    }
 
     public void clear() {
+        activeTicks = 0;
         active.clear();
         ticked.clear();
         initialized = true;
