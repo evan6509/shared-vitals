@@ -43,6 +43,11 @@ reloads. The report paths are `build/gametest-results.xml` for 26.2 and
 `python3 scripts/verify_gametest_report.py <report-path>` to verify that the report
 contains the core gameplay cases. Test code is excluded from the installable mod JAR.
 
+The disk tests use temporary directories and cover Peaceful saturation above 20,
+the timing of infinite effects, and deaths deferred during End credits. Other
+cases reconnect the same UUID with stale values, count each death in a lethal
+three-player hit, and tick a dead teammate after the next life begins.
+
 Hurt feedback tests inspect outbound vanilla damage-event and camera-animation
 packets, including cross-dimension delivery, excluded game modes, absorption,
 rejected hits, and ordinary health synchronization. They also check that feedback
@@ -88,20 +93,33 @@ standalone pool in the same world. Return intended participants to survival or
 adventure. The command is available only for an ended world with integration
 disabled.
 
-Linked Hardcore compatibility is unverified on 26.3. To load the real Linked
-Hardcore mod on 26.2 and exercise its wait/countdown hooks and outbound
-`PLAYER_DIED` frame, supply its built JAR:
+Supply a matching Linked Hardcore Fabric JAR to exercise the real wait and
+countdown hooks. Tests decode both `PLAYER_DIED` and `WORLD_PLAYER_DIED` and
+check for exactly one report naming the original victim, even after respawn.
+Use `--linked` when verifying this report. A standalone report omits the four
+companion tests and fails this stricter check. The suite covers command and
+startup activation with a pending standalone death. The affected player waits
+in spectator and generates no death report in the linked run. The tests also
+check the client game-mode packets and activation before any standalone respawn.
+
+```sh
+./gradlew --no-daemon --max-workers=2 -Pminecraft_version=26.3 runGametest \
+  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/26.3/libs/fabric-mod-mc26.3-0.1.42.jar
+python3 scripts/verify_gametest_report.py --linked out/mc26.3/gametest-results.xml
+```
+
+On 26.2, override the standalone Fabric API pin to meet the companion minimum.
 
 ```sh
 ./gradlew --no-daemon --max-workers=2 runGametest \
   -Pfabric_version=0.156.0+26.2 \
-  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/libs/fabric-mod-0.1.0.jar
+  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/libs/fabric-mod-0.1.42.jar
+python3 scripts/verify_gametest_report.py --linked build/gametest-results.xml
 ```
 
-The companion JAR is an optional test runtime dependency. Standalone runs exercise
-the linked-state tests and skip actual-companion assertions. If you set
-`-PlinkedHardcoreJar`, the path must exist and the two companion tests require
-Fabric to load `linkedhardcore`. The optional transfer mixin targets Linked Hardcore's
+The companion JAR is a test runtime dependency only. The build checks its path
+and the integration tests require Fabric to load `linkedhardcore`.
+The optional transfer mixin targets Linked Hardcore's
 `TransferCountdown.waitForServer(MinecraftServer)` and
 `TransferCountdown.start(MinecraftServer)`. No protocol opcodes or proxy state
 files are modified.
@@ -124,6 +142,10 @@ tests do not establish client behavior or compatibility with other mods.
 `.github/workflows/ci.yml` checks development pushes and pull requests targeting
 `main` or `codex/development`. Its 26.2 and 26.3 jobs each build the target,
 run headless standalone GameTests, and verify the gameplay report and installable JAR.
+
+Both workflows also require `.github/workflows/linked-hardcore.yml`. It builds
+a pinned companion revision per target and checks the linked GameTest reports
+in separate jobs with read-only permissions.
 
 `.github/workflows/release.yml` runs on pushes to `main` only. Once both targets
 pass the same build and gameplay checks, it creates a draft, uploads the assets,
