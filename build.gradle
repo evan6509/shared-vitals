@@ -77,6 +77,13 @@ if (linkedHardcoreJar.isPresent()) {
     }
 }
 
+processGametestResources {
+    def entrypoints = ['com.evanchubbuck.sharedvitals.SharedVitalsGameTests']
+    if (linkedHardcoreJar.isPresent()) entrypoints.add('com.evanchubbuck.sharedvitals.LinkedHardcoreGameTests')
+    inputs.property('testEntrypoints', entrypoints)
+    filesMatching('fabric.mod.json') { expand testEntrypoints: groovy.json.JsonOutput.toJson(entrypoints) }
+}
+
 loom {
     mods {
         shared_vitals { sourceSet sourceSets.main }
@@ -89,7 +96,6 @@ loom {
             source sourceSets.gametest
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest-results.xml"
-            if (linkedHardcoreJar.isPresent()) vmArg '-Dsharedvitals.gametest.requireLinkedHardcore=true'
             runDir project.relativePath(layout.buildDirectory.dir('gametest').get().asFile)
         }
     }

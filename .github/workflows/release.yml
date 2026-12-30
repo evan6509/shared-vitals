@@ -13,7 +13,11 @@ concurrency:
   queue: max
 
 jobs:
+  companion:
+    uses: ./.github/workflows/linked-hardcore.yml
+
   release:
+    needs: companion
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
