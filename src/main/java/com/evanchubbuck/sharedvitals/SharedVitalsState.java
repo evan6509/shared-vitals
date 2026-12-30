@@ -5,6 +5,10 @@ import com.evanchubbuck.sharedvitals.mixin.MobEffectInstanceAccessor;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,6 +25,9 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -35,7 +42,8 @@ public final class SharedVitalsState extends SavedData {
             Codec.BOOL.optionalFieldOf("absorptionInitialized", false).forGetter(state -> state.absorptionInitialized),
             Codec.floatRange(0, Float.MAX_VALUE).optionalFieldOf("absorption", 0F).forGetter(state -> state.absorption),
             MobEffectInstance.CODEC.optionalFieldOf("absorptionEffect").forGetter(state -> Optional.ofNullable(state.absorptionEffect)),
-            SharedEffects.CODEC.optionalFieldOf("effects").forGetter(state -> Optional.of(state.effects))
+            SharedEffects.CODEC.optionalFieldOf("effects").forGetter(state -> Optional.of(state.effects)),
+            UUIDUtil.CODEC_SET.optionalFieldOf("pendingDeaths", Set.of()).forGetter(state -> state.pendingDeaths)
     ).apply(instance, SharedVitalsState::new));
     public static final SavedDataType<SharedVitalsState> TYPE = new SavedDataType<>(
             Identifier.fromNamespaceAndPath(SharedVitalsMod.MOD_ID, "vitals"), SharedVitalsState::new, CODEC, null);
@@ -53,6 +61,8 @@ public final class SharedVitalsState extends SavedData {
     private static final Identifier ABSORPTION_CAPACITY = Identifier.fromNamespaceAndPath(SharedVitalsMod.MOD_ID, "absorption_capacity");
     // Runtime membership is deliberately not saved. Identity checks exclude player construction/loading.
     private final Map<UUID, ServerPlayer> members = new LinkedHashMap<>();
+    // A credits viewer still has an online session, but no entity that can die until End return.
+    private final Set<UUID> pendingDeaths = new HashSet<>();
     private boolean applying;
     private int lastFoodTick = Integer.MIN_VALUE;
     private int lastPeacefulTick = Integer.MIN_VALUE;
@@ -61,7 +71,7 @@ public final class SharedVitalsState extends SavedData {
 
     private SharedVitalsState(boolean initialized, float health, FoodSnapshot food, boolean waitingForTransfer,
                               boolean absorptionInitialized, float absorption, Optional<MobEffectInstance> absorptionEffect,
-                              Optional<SharedEffects> effects) {
+                              Optional<SharedEffects> effects, Set<UUID> pendingDeaths) {
         this.initialized = initialized;
         this.health = health;
         this.food = food.restore();
@@ -70,6 +80,7 @@ public final class SharedVitalsState extends SavedData {
         this.absorption = absorption;
         this.absorptionEffect = absorptionEffect.orElse(null);
         this.effects = effects.orElseGet(SharedEffects::new);
+        this.pendingDeaths.addAll(pendingDeaths);
     }
 
     public static SharedVitalsState get(MinecraftServer server) {
@@ -84,8 +95,15 @@ public final class SharedVitalsState extends SavedData {
         return eligible(player) && members.get(player.getUUID()) == player;
     }
 
+    public boolean requiresSpectator(ServerPlayer player) {
+        // A standalone death must never become a synthetic Linked Hardcore transfer, even
+        // if integration starts before the first respawn or while someone is in the credits.
+        return waitingForTransfer || ((initialized && health <= 0 || pendingDeaths.contains(player.getUUID()))
+                && SharedVitalsSettings.get(player.level().getServer()).linkedHardcore());
+    }
+
     public void join(ServerPlayer player) {
-        if (waitingForTransfer) {
+        if (requiresSpectator(player)) {
             // Source-world joins and proxy-requested respawns cannot start another run here.
             leave(player);
             if (eligible(player) && player.isAlive()) player.setGameMode(GameType.SPECTATOR);
@@ -95,7 +113,19 @@ public final class SharedVitalsState extends SavedData {
             leave(player);
             return;
         }
-        if (members.get(player.getUUID()) == player) return;
+        if (!player.isAlive() || members.get(player.getUUID()) == player) return;
+        // Deliver a previous life's death before binding shared state. It must not end the new life.
+        if (pendingDeaths.remove(player.getUUID())) {
+            setDirty();
+            boolean wasApplying = applying;
+            applying = true;
+            try {
+                kill(player, player.damageSources().genericKill());
+            } finally {
+                applying = wasApplying;
+            }
+            return;
+        }
         if (absorptionInitialized) captureAbsorptionEffect();
         if (!initialized) {
             initialized = true;
@@ -111,23 +141,21 @@ public final class SharedVitalsState extends SavedData {
         effects.initialize(player, absorptionEffect);
         members.put(player.getUUID(), player);
         ((PlayerAccessor) player).sharedVitals$setFoodData(food);
-        if (player.isAlive()) {
-            applyingAbsorption = true;
-            try {
-                effects.join(player);
-                float supported = prepareAbsorptionCapacity(player, absorption);
-                if (supported < absorption) {
-                    absorption = supported;
-                    applySharedAbsorption();
-                } else {
-                    player.setAbsorptionAmount(absorption);
-                }
-            } finally {
-                applyingAbsorption = false;
+        applyingAbsorption = true;
+        try {
+            effects.join(player);
+            float supported = prepareAbsorptionCapacity(player, absorption);
+            if (supported < absorption) {
+                absorption = supported;
+                applySharedAbsorption();
+            } else {
+                player.setAbsorptionAmount(absorption);
             }
-            if (health <= 0) kill(player, player.damageSources().genericKill());
-            else publishHealth(Math.min(health, maximumHealth()));
+        } finally {
+            applyingAbsorption = false;
         }
+        if (health <= 0) kill(player, player.damageSources().genericKill());
+        else publishHealth(Math.min(health, maximumHealth()));
         setDirty();
     }
 
@@ -160,13 +188,13 @@ public final class SharedVitalsState extends SavedData {
     public void healthChanged(ServerPlayer player) {
         // Zero is provisional until vanilla has tried the damaged player's totem/death protection.
         // Join reconciliation may clamp private health before the player adopts the pool.
-        if (!applying && !applyingAbsorption && contains(player) && health > 0 && player.getHealth() > 0) {
+        if (!applying && !applyingAbsorption && contains(player) && health > 0 && player.isAlive()) {
             publishHealth(Math.min(player.getHealth(), maximumHealth()));
         }
     }
 
     public void absorptionChanged(ServerPlayer player) {
-        if (!acceptsSharedChanges(player)) return;
+        if (!acceptsSharedChanges(player) || absorption == player.getAbsorptionAmount()) return;
         absorption = player.getAbsorptionAmount();
         absorptionEffect = effects.get(MobEffects.ABSORPTION);
         publishAbsorption();
@@ -185,7 +213,7 @@ public final class SharedVitalsState extends SavedData {
 
     private boolean acceptsSharedChanges(ServerPlayer player) {
         return !applyingAbsorption && !changingAbsorptionEffect && !effects.applying()
-                && !waitingForTransfer && health > 0 && contains(player);
+                && !waitingForTransfer && health > 0 && contains(player) && player.isAlive();
     }
 
     public void changeAbsorptionEffect(ServerPlayer player, boolean removing, Runnable change) {
@@ -226,6 +254,8 @@ public final class SharedVitalsState extends SavedData {
     public boolean allowEffectTick(ServerPlayer player, MobEffectInstance effect) {
         return isFoodLeader(player) && effects.claimTick(effect);
     }
+
+    public int effectClock() { return effects.activeTicks(); }
 
     private void publishAbsorption() {
         applyingAbsorption = true;
@@ -305,8 +335,22 @@ public final class SharedVitalsState extends SavedData {
             member.connection.send(new ClientboundHurtAnimationPacket(member));
             // The damage event plays the victim's own sound on their client; vanilla's
             // server sound path excludes that player and supplies it to nearby listeners.
-            member.makeSound(feedbackSource.type().effects().sound());
+            playNearbyHurtSound(member, feedbackSource.type().effects().sound());
         }
+    }
+
+    private static void playNearbyHurtSound(ServerPlayer source, SoundEvent sound) {
+        // Vanilla player hurt sounds have unit volume. Query the level's spatial index instead
+        // of scanning every online player (including other dimensions) once per teammate.
+        float volume = 1F;
+        double range = sound.getRange(volume);
+        var listeners = source.level().getEntitiesOfClass(ServerPlayer.class, source.getBoundingBox().inflate(range),
+                player -> player != source && player.distanceToSqr(source) < range * range);
+        if (listeners.isEmpty()) return;
+        var packet = new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound),
+                source.getSoundSource(), source.getX(), source.getY(), source.getZ(), volume,
+                source.getVoicePitch(), ThreadLocalRandom.current().nextLong());
+        for (var listener : listeners) listener.connection.send(packet);
     }
 
     private float maximumHealth() {
@@ -347,7 +391,9 @@ public final class SharedVitalsState extends SavedData {
         applying = true;
         try {
             for (var member : new ArrayList<>(members.values())) {
-                if (member != player && contains(member) && member.isAlive()) kill(member, source);
+                if (member == player || !contains(member)) continue;
+                if (member.wonGame) pendingDeaths.add(member.getUUID());
+                else if (member.isAlive()) kill(member, source);
             }
         } finally {
             applying = false;
@@ -384,7 +430,8 @@ public final class SharedVitalsState extends SavedData {
         effects.clear();
         food = new FoodData();
         lastFoodTick = Integer.MIN_VALUE;
-        for (var member : members.values()) ((PlayerAccessor) member).sharedVitals$setFoodData(food);
+        // Other members still belong to the previous life. Only join() may bind the new food.
+        lastPeacefulTick = Integer.MIN_VALUE;
     }
 
     public boolean isFoodLeader(ServerPlayer player) {

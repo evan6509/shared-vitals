@@ -14,15 +14,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  companion:
+    uses: ./.github/workflows/linked-hardcore.yml
+
   build:
     if: ${{ always() }}
-    needs: target
+    needs: [target, companion]
     runs-on: ubuntu-latest
     env:
+      COMPANION_RESULT: ${{ needs.companion.result }}
       TARGET_RESULT: ${{ needs.target.result }}
     steps:
       - name: Require all target builds
-        run: test "$TARGET_RESULT" = success
+        run: test "$TARGET_RESULT" = success && test "$COMPANION_RESULT" = success
 
   target:
     name: Minecraft ${{ matrix.minecraft }}
