@@ -8,12 +8,14 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.mockito.Mockito.*;
 
 /** Mutable vanilla state. Fail immediately if a scheduler accesses a player on another owner. */
 final class PlayerState {
     final Player player;
+    UUID id = UUID.randomUUID();
     final World world = mock(World.class);
     volatile Thread owner = Thread.currentThread();
     GameMode mode = GameMode.SURVIVAL;
@@ -30,6 +32,7 @@ final class PlayerState {
             if (name.equals("getScheduler")) return scheduler;
             if (Thread.currentThread() != owner) throw new AssertionError("Off-region " + name);
             switch (name) {
+                case "getUniqueId": return id;
                 case "isOnline", "isValid": return true;
                 case "isDead": return health == 0;
                 case "getWorld": return world;

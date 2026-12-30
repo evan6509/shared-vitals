@@ -14,15 +14,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  companion:
+    uses: ./.github/workflows/linked-hardcore.yml
+
   build:
     if: ${{ always() }}
-    needs: target
+    needs: [target, companion, plugin]
     runs-on: ubuntu-latest
     env:
+      PLUGIN_RESULT: ${{ needs.plugin.result }}
+      COMPANION_RESULT: ${{ needs.companion.result }}
       TARGET_RESULT: ${{ needs.target.result }}
     steps:
-      - name: Require both target builds
-        run: test "$TARGET_RESULT" = success
+      - name: Require all target builds and integration checks
+        run: test "$TARGET_RESULT" = success && test "$COMPANION_RESULT" = success && test "$PLUGIN_RESULT" = success
+
+  plugin:
+    name: Server plugin APIs and schedulers
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - name: Build and test packaged server plugin
+        run: ./gradlew -p server-plugin --no-daemon --max-workers=1 build
 
   target:
     name: Minecraft ${{ matrix.minecraft }}

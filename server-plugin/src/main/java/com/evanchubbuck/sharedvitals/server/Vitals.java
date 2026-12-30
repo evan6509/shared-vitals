@@ -9,6 +9,8 @@ import java.util.Map;
 /** A detached observation or a target. A null target means the life has ended. */
 record Vitals(double health, double absorption, int food, float saturation, float exhaustion,
               Map<String, PotionEffect> effects) {
+    static final String ABSORPTION = "minecraft:absorption";
+
     static Vitals read(Player player) {
         var effects = new HashMap<String, PotionEffect>();
         for (var effect : player.getActivePotionEffects()) {
@@ -34,7 +36,9 @@ record Vitals(double health, double absorption, int food, float saturation, floa
         });
         effects.forEach((key, wanted) -> {
             var old = observed.effects.get(key);
-            if (!sameKind(old, wanted) || Math.abs(old.getDuration() - wanted.getDuration()) > 2) {
+            // Even a one-tick extension can replace the grant that is about to expire locally.
+            if (!sameKind(old, wanted) || Math.abs(old.getDuration() - wanted.getDuration()) > 2
+                    || (key.equals(ABSORPTION) && wanted.getDuration() > old.getDuration())) {
                 player.addPotionEffect(wanted);
             }
         });

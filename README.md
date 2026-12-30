@@ -12,7 +12,7 @@ is still needed; the behavior below describes this branch, including changes sin
 - Java **25** is required for both targets. Use the mod JAR for your exact Minecraft version.
 - Standalone **26.2** uses Fabric Loader **0.19.3+** and Fabric API **0.154.2+26.2** as its build pin.
 - Standalone **26.3** uses Fabric Loader **0.19.5+** and Fabric API **0.165.0+26.3** as its build pin.
-  The 26.3 port has compile and JAR verification. In-game validation is pending.
+  Headless gameplay checks cover both targets. Connected-client playtesting is pending.
 
 ## Download
 
@@ -49,7 +49,8 @@ version. Each release includes `CHANGELOG.md` and `SHA256SUMS`.
   A totem held by the victim can save the group before death is confirmed.
 - When one player actually dies, all participating online players die. Other
   players' totems cannot stop that shared death. Ordinary death drops and
-  `keepInventory` behavior still apply.
+  `keepInventory` behavior still apply. Players watching the End credits receive
+  their death on return, even if another player has already respawned.
 - The first player to respawn starts the next life with full health, 20 food,
   5 saturation, and no absorption. Later respawns join the current pool without
   refilling it. Normal Minecraft respawn rules apply, including hardcore restrictions.
@@ -68,8 +69,9 @@ The shared health cap is the smallest maximum health among living participants,
 so health-changing effects cannot leave different players with different values.
 Food ticks, peaceful regeneration, and status-effect ticks use the first living
 participant to join as their vanilla context (including dimension-specific
-gamerules and location-dependent effect behavior). Shared effects have one clock;
-joining does not restart it, and it pauses while no participants are online.
+gamerules and location-dependent effect behavior). Shared effects have one clock.
+Infinite effects keep their timing across leader changes and saved-world
+reloads. The clock pauses while no participants are online.
 Teams and configurable sharing groups are not included.
 
 ## Linked Hardcore integration
@@ -95,6 +97,13 @@ participants into spectator. It does not kill teammates or create extra death
 reports. Linked Hardcore handles its wait/countdown, death counters, run timer,
 proxy transfer, and world reset as usual. A totem save does not end the run.
 
+If someone still owes a standalone death from the End credits when integration
+starts, they enter spectator mode in that world. This keeps the old death from
+triggering a transfer. The obligation stays with the saved world and applies
+if they return to survival or adventure there in standalone mode. If integration
+starts before the first standalone respawn, new arrivals also wait in spectator.
+After a real respawn opens the next life, they can switch to survival or adventure.
+
 Proxy wait/countdown messages also mark the source world as ended, including
 when a death occurred on another occupied backend or a proxy restart recovered
 the handoff. Respawns, late joins, and ordinary source-server restarts stay in
@@ -111,10 +120,9 @@ death behavior. Mode changes are refused once a source run has ended, so a
 pending transfer cannot accidentally reopen that world. Enabling requires the
 `linkedhardcore` Fabric mod; startup also rejects an enabled configuration if
 that mod was removed. Your existing Linked Hardcore backend/proxy setup is still
-required. The companion currently targets Minecraft 26.2 and requires Fabric API
-**0.156.0+26.2 or later for Minecraft 26.2**. Install an API version satisfying
-both mods; Shared Vitals' standalone **0.154.2+26.2** pin is insufficient for the
-companion. Linked Hardcore compatibility on Minecraft 26.3 is unverified.
+required. Use a companion JAR for the same Minecraft version and a Fabric API
+version satisfying both mods. On Minecraft 26.2 the companion requires at least
+**0.156.0+26.2**, above the standalone build pin.
 
 To reuse a backend as standalone after a linked run has ended, stop it, set
 `linkedHardcore` to `false` in `config/shared-vitals.json`, and start the backend
@@ -144,16 +152,16 @@ release builds.
 The repository includes headless GameTests and Python release-tool tests. See
 [the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
 for commands, including the `-Pfabric_version=0.156.0+26.2` override when loading
-the real Linked Hardcore JAR. Without that JAR, companion-specific assertions
-are skipped. Test coverage does not establish connected-client gameplay, a real
-Velocity handoff, or a world-reset deployment; those need manual validation.
+the real Linked Hardcore JAR. Only runs with that JAR register the four companion
+tests. Connected clients, Velocity handoffs and world resets still need manual
+validation.
 
 ## Contributing and releases
 
 Work on `codex/development`. Merge into `main` when you want a release.
 Pushes to `codex/development` and pull requests targeting it or `main` run
-Python release-tool tests, wrapper builds, headless standalone GameTests, and JAR
-verification for both 26.2 and 26.3.
+Python tests, wrapper builds, standalone and Linked Hardcore GameTests, and
+JAR verification for both 26.2 and 26.3.
 
 Every push to `main` triggers the release workflow, including direct commits and
 merges. After both targets pass, it creates a draft GitHub Release, uploads both

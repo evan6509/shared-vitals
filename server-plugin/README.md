@@ -24,16 +24,16 @@ Omit `--offline` for a first build. The `jar` task builds just the plugin. The `
 
 ## Behavior
 
-- The first eligible living player seeds the pool. Joins, reconnects and switching back into survival or adventure adopt the current pool. The smallest reported maximum health limits the group. The pool remains in memory when everyone disconnects.
+- The first eligible living player seeds the pool. Joins, reconnects and switching back into survival or adventure adopt the current pool. The smallest maximum health after applying shared Health Boost limits the group. The pool remains in memory when everyone disconnects.
 - Each owner samples the actual result of local gameplay every tick. A synchronized pool combines differences from the last values written to that player. Hits on separate players add together, including simultaneous consumption of the same golden hearts. Direct health writes avoid another damage event, armor wear or recursive damage. Armor, cooldowns and ordinary damage protection stay local to the victim.
 - Food and saturation changes are shared. The first living participant carries the accumulated exhaustion. Others contribute their own activity and start the next sample with zero local exhaustion. Only the first participant drives recurring food regeneration, starvation, peaceful refill, regeneration effects, poison, wither and hunger costs. The role passes to the next participant on departure.
-- Non-instant potion effects share their strength, appearance and remaining duration. The first participant supplies the duration clock. Removal on another participant, including milk, propagates at reconciliation. Effects are applied before golden hearts so new recipients adopt the remaining amount. Instant effects contribute through their observed changes.
-- A confirmed death or combined lethal damage ends the life. Teammates are set to zero health on their own threads. Joining a dead pool also causes death. The first living tick after respawn starts a fresh pool at full health, 20 food, 5 saturation and zero exhaustion and absorption. Delayed teammate deaths belong to the ended life. Later respawns adopt the current values.
+- Non-instant potion effects share their strength, appearance and remaining duration. The first participant supplies the duration clock. Removal on another participant, including milk, propagates at reconciliation. Effects are applied before golden hearts so new recipients adopt the remaining amount. Expiration of an old absorption effect cannot erase a newer shared grant. Instant effects contribute through their observed changes.
+- A confirmed death or combined lethal damage ends the life. Teammates are set to zero health on their own threads. Joining a dead pool also causes death. The first living tick after respawn starts a fresh pool at full health, 20 food, 5 saturation and zero exhaustion and absorption. Pending deaths follow the player UUID through disconnects and region retirement until delivery, even if another player has respawned. They belong to the ended life and remain in memory only. Later respawns adopt the current values.
 - Spigot uses synchronous tasks. The isolated Paper-compatible adapter uses repeating entity schedulers, checks ownership before player access, follows migration and releases retired sessions without reading a retired player. No cross-region player calls or blocking waits are required.
 
 ## Verification
 
-A clean build with Temurin 25.0.3+9 ran 78 test executions with no failures or skips. The main sources compile against Spigot 26.2 and only the scheduler adapter compiles against Folia 26.2. Each suite uses the packaged JAR and one isolated server API.
+The main sources compile against Spigot 26.2 and only the scheduler adapter compiles against Folia 26.2. Each suite uses the packaged JAR and one isolated server API.
 
 | API | Minecraft 26.2 | Minecraft 26.3 |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ The tested Spigot API snapshot JARs had these SHA-256 digests.
 41f378819cdcac9cdb773d5573e6cac5f2ad4db93bdd14a4ba9f4575ac0cd4d5  26.3
 ```
 
-The shared tests use simulated player state and Bukkit events to check damage, healing, food, exhaustion, caps, game modes, death, respawn and periodic event filtering. Effect tests exercise the pool with simulated potion snapshots. Separate Spigot tests load, enable, synchronize and disable the JAR through each API's JavaPluginLoader with a mock server. Both Folia suites compile the corresponding dev bundle's entity scheduler and tick list against small test fixtures. Two executor threads exercise simultaneous changes, ownership changes, migration, retirement, rejected scheduling and delayed death delivery. Test fixtures and server APIs stay out of the plugin JAR.
+The shared tests use simulated player state and Bukkit events to check damage, healing, food, exhaustion, caps, game modes, death, respawn and periodic event filtering. Effect tests exercise the pool with simulated potion snapshots. Separate Spigot tests load, enable, synchronize and disable the JAR through each API's JavaPluginLoader with a mock server. Both Folia suites compile the corresponding dev bundle's entity scheduler and tick list against small test fixtures. Two executor threads exercise simultaneous changes, ownership changes, migration, retirement, rejected scheduling and delayed death delivery after reconnecting on a different region. Test fixtures and server APIs stay out of the plugin JAR.
 
 ## Limits of this port
 

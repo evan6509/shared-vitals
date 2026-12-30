@@ -138,6 +138,62 @@ class SharingTest {
         assertEquals(0, b.absorption);
     }
 
+    @Test void quitBeforeScheduledDeathCannotDodgeItByReconnecting() {
+        join(a);
+        join(b);
+        a.die(sharing);
+        sharing.quit(new PlayerQuitEvent(b.player, null));
+        a.respawn(sharing);
+        tick(a);
+        a.health = 13;
+        tick(a);
+        var replacement = new PlayerState();
+        replacement.id = b.id;
+        join(replacement);
+        tick(replacement, a);
+        assertEquals(1, replacement.deaths);
+        assertEquals(13, a.health);
+        replacement.respawn(sharing);
+        tick(replacement, a);
+        assertEquals(13, replacement.health);
+        sharing.quit(new PlayerQuitEvent(replacement.player, null));
+        var again = new PlayerState();
+        again.id = b.id;
+        join(again);
+        assertEquals(0, again.deaths);
+        assertEquals(13, again.health);
+    }
+
+    @Test void secondDeathBeforeFirstLivingSampleEndsNewLife() {
+        join(a);
+        join(b);
+        a.die(sharing);
+        a.respawn(sharing);
+        tick(a, b);
+        assertEquals(1, b.deaths);
+        b.respawn(sharing);
+        b.die(sharing);
+        tick(a);
+        assertEquals(1, a.deaths);
+    }
+
+    @Test void firstDeathAfterSpectatorRespawnEndsTheCurrentLife() {
+        join(a);
+        join(b);
+        a.die(sharing);
+        tick(b);
+        b.respawn(sharing);
+        b.mode = GameMode.SPECTATOR;
+        tick(b);
+        a.respawn(sharing);
+        tick(a);
+        b.mode = GameMode.SURVIVAL;
+        tick(b);
+        b.die(sharing);
+        tick(a);
+        assertEquals(1, a.deaths);
+    }
+
     @Test void combinedNonlethalHitsKillExactlyOnce() {
         join(a);
         join(b);
