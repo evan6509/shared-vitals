@@ -111,10 +111,14 @@ startup activation with a pending standalone death. The affected player waits
 in spectator and generates no death report in the linked run. The tests also
 check the client game-mode packets and activation before any standalone respawn.
 
+For 26.3, 26.4, or 26.4.1, set `target` to match the companion build.
+These examples use the same companion version as CI.
+
 ```sh
-./gradlew --no-daemon --max-workers=2 -Pminecraft_version=26.4.1 runGametest \
-  -PlinkedHardcoreJar=/absolute/path/to/linked-hardcore/fabric-mod/build/26.4.1/libs/fabric-mod-mc26.4.1-0.1.42.jar
-python3 scripts/verify_gametest_report.py --linked out/mc26.4.1/gametest-results.xml
+target=26.4.1
+./gradlew --no-daemon --max-workers=2 -Pminecraft_version="$target" runGametest \
+  -PlinkedHardcoreJar="/absolute/path/to/linked-hardcore/fabric-mod/build/$target/libs/fabric-mod-mc$target-0.1.42.jar"
+python3 scripts/verify_gametest_report.py --linked "out/mc$target/gametest-results.xml"
 ```
 
 On 26.2, override the standalone Fabric API pin to meet the companion minimum.
@@ -152,9 +156,9 @@ tests do not establish client behavior or compatibility with other mods.
 `main` or `codex/development`. Each Minecraft job builds its target, runs
 headless standalone GameTests, and verifies the gameplay report and installable JAR.
 
-Both workflows also require `.github/workflows/linked-hardcore.yml`. It builds
-a pinned companion revision per target and checks the linked GameTest reports
-in separate jobs with read-only permissions.
+CI and release builds both require `.github/workflows/linked-hardcore.yml`.
+It builds a pinned companion revision for 26.2, 26.3, 26.4, and 26.4.1 and
+checks the linked GameTest reports in separate jobs with read-only permissions.
 
 `.github/workflows/release.yml` runs on pushes to `main` only. Once all targets
 pass the same build and gameplay checks, it creates a draft, uploads the assets,

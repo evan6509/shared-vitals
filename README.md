@@ -4,7 +4,8 @@ A server-side Fabric mod for Minecraft 26.2, 26.3, 26.4, and 26.4.1. Survival an
 adventure players share health, hunger, absorption hearts, status effects, and death
 across every dimension.
 
-Multiplayer client playtesting is still needed. The behavior below describes this branch.
+Headless GameTests cover all four versions, both standalone and with Linked
+Hardcore. Multiplayer client playtesting is still needed.
 
 - Mod name: **Shared Vitals**
 - GitHub repository: [shared-vitals](https://github.com/evan6509/shared-vitals)
@@ -157,12 +158,11 @@ for example `out/mc26.4.1/libs/shared-vitals-0.1.0+mc26.4.1.jar`.
 The `-sources.jar` files are for development. `SHARED_VITALS_VERSION` overrides
 the local `0.1.0` version during release builds.
 
-The repository includes headless GameTests and Python release-tool tests. See
-[the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
-for commands, including the `-Pfabric_version=0.156.0+26.2` override when loading
-the real Linked Hardcore JAR. Only runs with that JAR register the four companion
-tests. Connected clients, Velocity handoffs and world resets still need manual
-validation.
+See [local checks](docs/DEVELOPMENT.md#local-checks) for the standalone GameTests
+and Python tests. The [Linked Hardcore checks](docs/DEVELOPMENT.md#linked-hardcore-checks)
+load a matching companion JAR and register four additional tests. Only Minecraft
+26.2 needs the `-Pfabric_version=0.156.0+26.2` override for those tests.
+Velocity handoffs and world resets still need manual validation.
 
 ## Contributing and releases
 

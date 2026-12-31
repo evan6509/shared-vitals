@@ -25,7 +25,7 @@ jobs:
       COMPANION_RESULT: ${{ needs.companion.result }}
       TARGET_RESULT: ${{ needs.target.result }}
     steps:
-      - name: Require all target builds
+      - name: Require standalone and Linked Hardcore checks for all targets
         run: test "$TARGET_RESULT" = success && test "$COMPANION_RESULT" = success
 
   target:
