@@ -24,7 +24,7 @@ jobs:
     permissions:
       contents: write
     env:
-      MINECRAFT_TARGETS: '26.2 26.3'
+      MINECRAFT_TARGETS: '26.2 26.3 26.4 26.4.1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +43,7 @@ jobs:
         run: echo "SHARED_VITALS_VERSION=0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
       - name: Check release notes
         run: python3 -m unittest discover -s tests -v
-      - name: Build, test and stage both mod JARs
+      - name: Build, test and stage all mod JARs
         shell: bash
         run: |
           set -euo pipefail
@@ -51,8 +51,8 @@ jobs:
           read -r -a targets <<< "$MINECRAFT_TARGETS"
           for minecraft in "${targets[@]}"; do
             build_dir=build
-            if [[ "$minecraft" == '26.3' ]]; then
-              build_dir=out/mc26.3
+            if [[ "$minecraft" != '26.2' ]]; then
+              build_dir="out/mc$minecraft"
             fi
             ./gradlew --no-daemon -Pminecraft_version="$minecraft" clean build
             rm -f "$build_dir/gametest-results.xml"

@@ -31,6 +31,7 @@ public final class SharedVitalsMod implements ModInitializer {
         });
         ServerTickEvents.START_SERVER_TICK.register(server -> SharedVitalsState.get(server).tick(server));
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!SharedVitalsSettings.sharingActive()) return;
             var state = SharedVitalsState.get(server);
             state.captureAbsorptionEffect();
             state.setDirty();

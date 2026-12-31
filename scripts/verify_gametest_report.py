@@ -35,16 +35,24 @@ LINKED_TESTS = {
     "actual_linked_hardcore_wait_and_countdown_are_compatible",
     "actual_linked_wait_respawns_victim_without_reopening_run",
 }
+SCENARIO_TESTS = {
+    "death": "death_selected_death_and_respawn",
+    "wait": "wait_validated_wait_and_countdown",
+    "direct": "direct_validated_direct_countdown",
+    "none": "none_unselected_modifier_stays_inactive",
+}
 
 
-def verify(path: Path, linked: bool = False) -> None:
+def verify(path: Path, linked: bool = False, scenario: str | None = None) -> None:
     required = {TEST_PREFIX + name for name in REQUIRED_TESTS}
-    if linked:
+    if scenario:
+        required = {"shared_vitals_tests:" + SCENARIO_TESTS[scenario]}
+    elif linked:
         required.update(LINKED_PREFIX + name for name in LINKED_TESTS)
     passed = set()
     for case in ElementTree.parse(path).iter("testcase"):
         name = case.get("name", "")
-        if not name.startswith((TEST_PREFIX, LINKED_PREFIX)):
+        if not name.startswith("shared_vitals_tests:"):
             continue
         if case.find("skipped") is not None:
             continue
@@ -60,9 +68,11 @@ def verify(path: Path, linked: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
-    parser.add_argument("--linked", action="store_true", help="Require actual Linked Hardcore integration tests")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--linked", action="store_true", help="Require the full legacy Linked Hardcore suite")
+    mode.add_argument("--scenario", choices=SCENARIO_TESTS, help="Require this isolated Linked Hardcore run")
     args = parser.parse_args()
     try:
-        verify(args.report, args.linked)
+        verify(args.report, args.linked, args.scenario)
     except (OSError, ElementTree.ParseError, ValueError) as error:
         parser.exit(1, f"{error}\n")

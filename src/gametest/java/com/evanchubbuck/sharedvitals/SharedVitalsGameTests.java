@@ -1636,6 +1636,10 @@ public final class SharedVitalsGameTests {
         }
 
         List<UUID> reportedDeaths() {
+            return reportedDeaths(null);
+        }
+
+        List<UUID> reportedDeaths(String expectedGeneration) {
             var deaths = new ArrayList<UUID>();
             for (var channel : channels.values()) {
                 Object packet;
@@ -1646,11 +1650,18 @@ public final class SharedVitalsGameTests {
                             byte[] frame = (byte[]) custom.payload().getClass().getMethod("data").invoke(custom.payload());
                             // Legacy PLAYER_DIED contains a UUID. WORLD_PLAYER_DIED adds a generation ID.
                             if (frame.length == 0 || (frame[0] != 0x01 && frame[0] != 0x09)) continue;
+                            if (expectedGeneration != null) {
+                                helper.assertValueEqual(frame[0], (byte) 0x09, "The current companion sends world-scoped deaths");
+                            }
                             var payload = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));
                             try {
                                 deaths.add(payload.readUUID());
                                 if (frame[0] == 0x09) {
-                                    helper.assertFalse(payload.readUtf().isBlank(), "World death reports include a generation ID");
+                                    String generation = payload.readUtf();
+                                    helper.assertFalse(generation.isBlank(), "World death reports include a generation ID");
+                                    if (expectedGeneration != null) {
+                                        helper.assertValueEqual(generation, expectedGeneration, "Report the admitted generation");
+                                    }
                                 }
                                 helper.assertFalse(payload.isReadable(), "Death report has no trailing data");
                             } finally {

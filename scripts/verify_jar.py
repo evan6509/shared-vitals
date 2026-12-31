@@ -9,6 +9,8 @@ from zipfile import ZipFile
 TARGET_DEPENDENCIES = {
     "26.2": (">=0.19.3", ">=0.154.2"),
     "26.3": (">=0.19.5", ">=0.165.0"),
+    "26.4": (">=0.20.1", ">=0.169.4"),
+    "26.4.1": (">=0.20.1", ">=0.170.1"),
 }
 
 
@@ -57,7 +59,9 @@ def verify(path: Path, expected_version: str) -> None:
         for mixin in expected_mixins:
             jar.getinfo((mixins["package"] + "." + mixin).replace(".", "/") + ".class")
         class_package = "com/evanchubbuck/sharedvitals/"
-        test_classes = (class_package + "SharedVitalsGameTests", class_package + "DamageCooldown")
+        test_classes = tuple(class_package + name for name in (
+            "SharedVitalsGameTests", "LinkedHardcoreGameTests", "LinkedRunGameTests", "DamageCooldown",
+        ))
         if any(name.startswith(test_classes) for name in jar.namelist()):
             raise ValueError("GameTest classes must not be shipped in the mod JAR")
         if metadata.get("jars") or any(

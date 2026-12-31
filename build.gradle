@@ -21,9 +21,9 @@ version = "${releaseVersion}+mc${minecraftVersion}"
 group = 'com.evanchubbuck.sharedvitals'
 base { archivesName = 'shared-vitals' }
 
-// Keep the existing 26.2 output path and isolate 26.3 outputs, including clean and GameTests.
-if (minecraftVersion == '26.3') {
-    layout.buildDirectory.set(layout.projectDirectory.dir('out/mc26.3'))
+// Keep the existing 26.2 output path and isolate each other target's clean and GameTests.
+if (minecraftVersion != '26.2') {
+    layout.buildDirectory.set(layout.projectDirectory.dir("out/mc${minecraftVersion}"))
 }
 
 repositories { mavenCentral() }
@@ -59,7 +59,8 @@ jar { from('LICENSE') }
 
 sourceSets {
     gametest {
-        java.srcDir "src/gametest/${minecraftVersion}/java"
+        // The post-hit cooldown moved to LivingEntity in 26.3.
+        java.srcDir minecraftVersion == '26.2' ? 'src/gametest/26.2/java' : 'src/gametest/26.3/java'
         compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
         runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
     }
@@ -67,6 +68,12 @@ sourceSets {
 
 // Optional compatibility run; the external mod is never bundled in Shared Vitals.
 def linkedHardcoreJar = providers.gradleProperty('linkedHardcoreJar')
+def linkedScenario = providers.gradleProperty('linkedScenario').getOrElse('legacy')
+def scopedTests = ['death': 'Death', 'wait': 'Wait', 'direct': 'Direct', 'none': 'None']
+def testRun = layout.buildDirectory.dir(linkedHardcoreJar.isPresent() ? "gametest-${linkedScenario}" : 'gametest')
+if (linkedScenario != 'legacy' && (!linkedHardcoreJar.isPresent() || !scopedTests.containsKey(linkedScenario))) {
+    throw new GradleException('Linked scenarios require -PlinkedHardcoreJar and -PlinkedScenario=death, wait, direct or none')
+}
 if (linkedHardcoreJar.isPresent()) {
     def companion = file(linkedHardcoreJar.get())
     if (!companion.isFile()) {
@@ -79,7 +86,11 @@ if (linkedHardcoreJar.isPresent()) {
 
 processGametestResources {
     def entrypoints = ['com.evanchubbuck.sharedvitals.SharedVitalsGameTests']
-    if (linkedHardcoreJar.isPresent()) entrypoints.add('com.evanchubbuck.sharedvitals.LinkedHardcoreGameTests')
+    if (scopedTests.containsKey(linkedScenario)) {
+        entrypoints = ['com.evanchubbuck.sharedvitals.LinkedRunGameTests$' + scopedTests[linkedScenario]]
+    } else if (linkedHardcoreJar.isPresent()) {
+        entrypoints.add('com.evanchubbuck.sharedvitals.LinkedHardcoreGameTests')
+    }
     inputs.property('testEntrypoints', entrypoints)
     filesMatching('fabric.mod.json') { expand testEntrypoints: groovy.json.JsonOutput.toJson(entrypoints) }
 }
@@ -96,7 +107,28 @@ loom {
             source sourceSets.gametest
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest-results.xml"
-            runDir project.relativePath(layout.buildDirectory.dir('gametest').get().asFile)
+            runDir project.relativePath(testRun.get().asFile)
+        }
+    }
+}
+
+if (scopedTests.containsKey(linkedScenario)) {
+    // A scoped backend remembers deaths and pins one assignment for its entire lifetime.
+    // Never reuse another case's outbox, world identity or reservation.
+    tasks.named('runGametest') {
+        doFirst {
+            def config = testRun.get().dir('config/linkedhardcore').asFile
+            if (config.exists() && !config.deleteDir()) throw new GradleException("Cannot clear test fixture: $config")
+            config.mkdirs()
+            def generation = UUID.randomUUID().toString()
+            def runId = UUID.randomUUID().toString()
+            def backend = 'shared-vitals-test'
+            def write = { name, fields -> new File(config, name).text = groovy.json.JsonOutput.toJson(fields) }
+            write('config.json', [serverId: backend, transferCountdownSeconds: 0])
+            write('world-generation.json', [schemaVersion: 2, serverId: backend, generationId: generation,
+                                            runId: runId, used: true, ended: false])
+            write('modifier.json', [protocolVersion: 5, generationId: generation, runId: runId,
+                                    modifier: linkedScenario == 'none' ? 'none' : 'sharedvitals', state: 'ACTIVE'])
         }
     }
 }

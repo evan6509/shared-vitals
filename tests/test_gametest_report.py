@@ -45,3 +45,22 @@ class GameTestReportTests(unittest.TestCase):
         self.suite.remove(case)
         with self.assertRaisesRegex(ValueError, "peaceful_fractional"):
             self.check(linked=False)
+
+    def test_scoped_runs_require_the_matching_completed_scenario(self):
+        for scenario, name in reports.SCENARIO_TESTS.items():
+            with self.subTest(scenario=scenario):
+                suite = ET.Element("testsuite")
+                case = ET.SubElement(suite, "testcase", name="shared_vitals_tests:" + name)
+                ET.ElementTree(suite).write(self.path)
+                reports.verify(self.path, scenario=scenario)
+                with self.assertRaises(ValueError):
+                    reports.verify(self.path, linked=True)
+                for other in reports.SCENARIO_TESTS.keys() - {scenario}:
+                    with self.assertRaises(ValueError):
+                        reports.verify(self.path, scenario=other)
+                for status in ("skipped", "failure", "error"):
+                    marker = ET.SubElement(case, status)
+                    ET.ElementTree(suite).write(self.path)
+                    with self.assertRaises(ValueError):
+                        reports.verify(self.path, scenario=scenario)
+                    case.remove(marker)

@@ -1,24 +1,30 @@
 # Shared Vitals
 
-A server-side Fabric mod for Minecraft 26.2 and 26.3 where survival and adventure players
-share health, hunger, absorption hearts, status effects, and death across every dimension.
+A server-side Fabric mod for Minecraft 26.2, 26.3, 26.4, and 26.4.1. Survival and
+adventure players share health, hunger, absorption hearts, status effects, and death
+across every dimension.
 
-**Status:** active development on `codex/development`. Multiplayer client playtesting
-is still needed; the behavior below describes this branch, including changes since v0.1.3.
+Headless GameTests cover all four versions, both standalone and with Linked
+Hardcore. Multiplayer client playtesting is still needed.
 
 - Mod name: **Shared Vitals**
 - GitHub repository: [shared-vitals](https://github.com/evan6509/shared-vitals)
 - Mod ID: `shared_vitals`
-- Java **25** is required for both targets. Use the mod JAR for your exact Minecraft version.
-- Standalone **26.2** uses Fabric Loader **0.19.3+** and Fabric API **0.154.2+26.2** as its build pin.
-- Standalone **26.3** uses Fabric Loader **0.19.5+** and Fabric API **0.165.0+26.3** as its build pin.
-  Headless gameplay checks cover both targets. Connected-client playtesting is pending.
+- Java **25** is required. Use the mod JAR for your exact Minecraft version.
+
+| Minecraft | Minimum Fabric Loader | Fabric API build | JAR suffix |
+| --- | --- | --- | --- |
+| 26.2 | 0.19.3 | `0.154.2+26.2` | `+mc26.2.jar` |
+| 26.3 | 0.19.5 | `0.165.0+26.3` | `+mc26.3.jar` |
+| 26.4 | 0.20.1 | `0.169.4+26.4` | `+mc26.4.jar` |
+| 26.4.1 | 0.20.1 | `0.170.1+26.4.1` | `+mc26.4.1.jar` |
 
 ## Download
 
-Open [GitHub Releases](https://github.com/evan6509/shared-vitals/releases) and
-choose the `+mc26.2.jar` or `+mc26.3.jar` asset that matches your exact Minecraft
-version. Each release includes `CHANGELOG.md` and `SHA256SUMS`.
+On [GitHub Releases](https://github.com/evan6509/shared-vitals/releases), choose
+the asset matching the suffix above. If the target hasn't been published yet,
+use the [build instructions](#build). Each release includes `CHANGELOG.md` and
+`SHA256SUMS`.
 
 ## Gameplay
 
@@ -76,24 +82,38 @@ Teams and configurable sharing groups are not included.
 
 ## Linked Hardcore integration
 
-On **each Fabric backend**, install Shared Vitals alongside your Linked Hardcore
-mod and enable compatibility as an operator (permission level 2) or from that
-backend's console:
+Install Shared Vitals and a matching Linked Hardcore Fabric JAR on **each
+backend**. On versions with modifier selection, choose the next fresh run from
+Velocity with the `linkedhardcore.modifier` permission.
+
+```mcfunction
+/linkedhardcore modifier sharedvitals
+/linkedhardcore modifier status
+```
+
+The proxy controls the active run. When it selects `sharedvitals`, sharing and
+Linked Hardcore death handling activate together. For `none` or a different
+modifier, Shared Vitals leaves players' health, hunger, effects and deaths alone.
+Use `/sharedvitals status` on a backend to check the current mode. A saved local
+setting cannot override a proxy assignment.
+
+On **older companions without modifier selection**, enable integration on each
+backend as an operator (permission level 2) or from its console.
 
 ```mcfunction
 /sharedvitals linkedhardcore true
 ```
 
-Integration defaults to **off**, even when Linked Hardcore is installed. The
-command takes effect immediately and saves `config/shared-vitals.json`, outside
+This legacy setting defaults to **off**. The command takes effect immediately
+and saves `config/shared-vitals.json`, outside
 the world folders that Linked Hardcore's reset executor deletes. Configure each
 backend once, including standby backends, using their consoles if needed. It
 does not need to be enabled again for each new world.
 
 Health and hunger still share during play. On the first actual player death
 (including an excluded game mode), Shared Vitals leaves that death for Linked
-Hardcore to report and puts surviving
-participants into spectator. It does not kill teammates or create extra death
+Hardcore to report and puts surviving participants into spectator. It does
+not kill teammates or create extra death
 reports. Linked Hardcore handles its wait/countdown, death counters, run timer,
 proxy transfer, and world reset as usual. A totem save does not end the run.
 
@@ -104,25 +124,20 @@ if they return to survival or adventure there in standalone mode. If integration
 starts before the first standalone respawn, new arrivals also wait in spectator.
 After a real respawn opens the next life, they can switch to survival or adventure.
 
-Proxy wait/countdown messages also mark the source world as ended, including
-when a death occurred on another occupied backend or a proxy restart recovered
-the handoff. Respawns, late joins, and ordinary source-server restarts stay in
+Accepted proxy wait and countdown messages also mark the source world as ended.
+This covers a death on another occupied backend or a handoff recovered after
+a proxy restart. Respawns, late joins, and ordinary source-server restarts stay in
 spectator until the transfer finishes. A fresh destination world starts a new
 full pool. This does not copy player inventories or change proxy routing.
 
-```mcfunction
-/sharedvitals status
-/sharedvitals linkedhardcore false
-```
-
-Disable compatibility during an active run to restore ordinary Shared Vitals
-death behavior. Mode changes are refused once a source run has ended, so a
-pending transfer cannot accidentally reopen that world. Enabling requires the
-`linkedhardcore` Fabric mod; startup also rejects an enabled configuration if
-that mod was removed. Your existing Linked Hardcore backend/proxy setup is still
+With a legacy companion, `/sharedvitals linkedhardcore false` restores ordinary
+Shared Vitals death behavior during an active run. Mode changes are refused once
+a source run has ended. Startup rejects an enabled local configuration if the
+companion was removed. Your existing Linked Hardcore backend/proxy setup is still
 required. Use a companion JAR for the same Minecraft version and a Fabric API
-version satisfying both mods. On Minecraft 26.2 the companion requires at least
-**0.156.0+26.2**, above the standalone build pin.
+version satisfying both mods. On Minecraft 26.2, the companion needs at least
+**0.156.0+26.2**, above the standalone build pin. See the
+[companion checks](docs/DEVELOPMENT.md#linked-hardcore-checks) for test coverage.
 
 To reuse a backend as standalone after a linked run has ended, stop it, set
 `linkedHardcore` to `false` in `config/shared-vitals.json`, and start the backend
@@ -136,35 +151,36 @@ changes between separate, simultaneously active servers.
 
 ## Build
 
-Use JDK 25 and the included Gradle wrapper (Gradle 9.6.1).
+Use JDK 25 and the included Gradle wrapper (Gradle 9.9.4).
 
 ```sh
 ./gradlew --max-workers=2 build
 ./gradlew --max-workers=2 -Pminecraft_version=26.3 build
+./gradlew --max-workers=2 -Pminecraft_version=26.4 build
+./gradlew --max-workers=2 -Pminecraft_version=26.4.1 build
 ```
 
-On Windows, use `gradlew.bat` with the same arguments. The installable JARs are
-`build/libs/shared-vitals-0.1.0+mc26.2.jar` and
-`out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar`. The `-sources.jar` files are for
-development. `SHARED_VITALS_VERSION` overrides the local `0.1.0` version during
-release builds.
+On Windows, use `gradlew.bat` with the same arguments. Minecraft 26.2 is the
+default and writes to `build/libs/`. Other targets write to `out/mc<version>/libs/`,
+for example `out/mc26.4.1/libs/shared-vitals-0.1.0+mc26.4.1.jar`.
+The `-sources.jar` files are for development. `SHARED_VITALS_VERSION` overrides
+the local `0.1.0` version during release builds.
 
-The repository includes headless GameTests and Python release-tool tests. See
-[the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
-for commands, including the `-Pfabric_version=0.156.0+26.2` override when loading
-the real Linked Hardcore JAR. Only runs with that JAR register the four companion
-tests. Connected clients, Velocity handoffs and world resets still need manual
-validation.
+See [local checks](docs/DEVELOPMENT.md#local-checks) for the standalone GameTests
+and Python tests. The [Linked Hardcore checks](docs/DEVELOPMENT.md#linked-hardcore-checks)
+cover legacy companions and separate runs for selected and inactive modifiers. Only Minecraft
+26.2 needs the `-Pfabric_version=0.156.0+26.2` override for those tests.
+Velocity handoffs and world resets still need manual validation.
 
 ## Contributing and releases
 
 Work on `codex/development`. Merge into `main` when you want a release.
 Pushes to `codex/development` and pull requests targeting it or `main` run
 Python tests, wrapper builds, standalone and Linked Hardcore GameTests, and
-JAR verification for both 26.2 and 26.3.
+JAR verification for each Minecraft target.
 
 Every push to `main` triggers the release workflow, including direct commits and
-merges. After both targets pass, it creates a draft GitHub Release, uploads both
+merges. After all targets pass, it creates a draft GitHub Release, uploads all four
 mod JARs, `CHANGELOG.md`, and `SHA256SUMS`, downloads and verifies the assets,
 then publishes.
 A failed upload or verification leaves a draft for retry. Versions are

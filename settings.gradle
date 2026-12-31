@@ -1,7 +1,8 @@
 pluginManagement {
     def minecraftVersion = providers.gradleProperty('minecraft_version').get()
-    if (!(minecraftVersion in ['26.2', '26.3'])) {
-        throw new GradleException("Unsupported minecraft_version: ${minecraftVersion}. Choose 26.2 or 26.3.")
+    def targets = ['26.2', '26.3', '26.4', '26.4.1']
+    if (!(minecraftVersion in targets)) {
+        throw new GradleException("Unsupported minecraft_version: ${minecraftVersion}. Choose from ${targets.join(', ')}.")
     }
     def loomVersion = providers.gradleProperty("loom_version_${minecraftVersion.replace('.', '_')}").get()
     plugins {
