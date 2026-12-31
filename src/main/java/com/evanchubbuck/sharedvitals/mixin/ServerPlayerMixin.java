@@ -13,12 +13,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerMixin {
     @ModifyVariable(method = "setGameMode(Lnet/minecraft/world/level/GameType;)Z", at = @At("HEAD"), argsOnly = true)
-    private GameType sharedVitals$keepEndedRunSpectator(GameType mode) {
+    private GameType sharedVitals$keepRequiredSpectator(GameType mode) {
         var player = (ServerPlayer) (Object) this;
         if (mode.isSurvival() && player.connection != null && player.isAlive() && LinkedHardcoreCompat.active()) {
             var server = player.level().getServer();
             if (server.getPlayerList().getPlayer(player.getUUID()) == player
-                    && SharedVitalsState.get(server).waitingForTransfer()) {
+                    && SharedVitalsState.get(server).requiresSpectator(player)) {
                 return GameType.SPECTATOR;
             }
         }

@@ -1,13 +1,10 @@
 package com.evanchubbuck.sharedvitals;
 
 import com.evanchubbuck.sharedvitals.mixin.FoodDataAccessor;
-import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.JsonOps;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -56,7 +53,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.io.IOException;
-import java.lang.reflect.Proxy;
 
 public final class SharedVitalsGameTests {
     private static final Map<UUID, Integer> DEATHS = new HashMap<>();
@@ -395,6 +391,12 @@ public final class SharedVitalsGameTests {
             helper.assertValueEqual(b.getAttribute(Attributes.MAX_ABSORPTION).getBaseValue(), 0D,
                     "Sharing does not change the teammate's base attribute");
             helper.assertFalse(b.hasEffect(MobEffects.ABSORPTION), "A direct grant does not invent a timed status effect");
+            var capacity = b.getAttribute(Attributes.MAX_ABSORPTION);
+            var bonusId = Identifier.fromNamespaceAndPath(SharedVitalsMod.MOD_ID, "absorption_capacity");
+            var bonus = capacity.getModifier(bonusId);
+            a.setAbsorptionAmount(8);
+            helper.assertTrue(bonus != null && capacity.getModifier(bonusId) == bonus,
+                    "An unchanged setter leaves the teammate's capacity modifier in place");
             a.setAbsorptionAmount(0);
             helper.assertValueEqual(b.getMaxAbsorption(), 0F, "Temporary shared capacity is removed when the pool empties");
         }
@@ -1018,6 +1020,7 @@ public final class SharedVitalsGameTests {
             helper.assertFalse(a.isAlive() || b.isAlive(), "One actual death kills the group");
             var c = f.player();
             helper.assertFalse(c.isAlive(), "Joining a dead pool cannot bypass death");
+            helper.assertValueEqual(DEATHS.get(c.getUUID()), 1, "Login death fires once during placement");
             var nextA = f.respawn(a);
             helper.assertValueEqual(nextA.getHealth(), 20F, "First respawn opens a full health pool");
             helper.assertValueEqual(nextA.getFoodData().getFoodLevel(), 20, "First respawn resets food");
@@ -1121,6 +1124,204 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
+    public void peacefulFractionalSaturationSurvivesSave(GameTestHelper helper) throws Exception {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            f.server.setDifficulty(Difficulty.PEACEFUL, true);
+            a.getFoodData().setSaturation(19.4F);
+            a.tickCount = 20;
+            a.doTick();
+            helper.assertValueEqual(a.getFoodData().getSaturationLevel(), 20.4F, "Vanilla preserves fractional saturation");
+            var loaded = f.diskReload();
+            f.state.leave(a);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, loaded);
+            helper.assertValueEqual(f.player().getFoodData().getSaturationLevel(), 20.4F, "Overshoot survives disk reload");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void staleDeadPlayerCannotChangeNextLife(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            a.addEffect(new MobEffectInstance(MobEffects.HUNGER, 30));
+            a.addEffect(new MobEffectInstance(MobEffects.SPEED, 1));
+            a.hurtServer(a.level(), a.damageSources().genericKill(), Float.MAX_VALUE);
+            var next = f.respawn(a);
+            next.addEffect(new MobEffectInstance(MobEffects.SPEED, 200));
+            next.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 200));
+            helper.assertTrue(b.getFoodData() != next.getFoodData(), "Dead teammate retains only the old food object");
+            b.doTick();
+            b.setAbsorptionAmount(0);
+            helper.assertValueEqual(FoodSnapshot.capture(next.getFoodData()).exhaustion(), 0F, "Old Hunger stays isolated");
+            helper.assertTrue(next.hasEffect(MobEffects.SPEED), "Old Speed expiry cannot cancel new Speed");
+            helper.assertValueEqual(next.getAbsorptionAmount(), 4F, "Old absorption callbacks cannot empty the new pool");
+            var late = f.respawn(b);
+            helper.assertTrue(late.getFoodData() == next.getFoodData(), "Respawn binds the current food");
+            helper.assertTrue(late.hasEffect(MobEffects.SPEED), "Respawn binds the current effects");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void lethalDamageFiresOncePerMember(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            var c = f.player();
+            b.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.TOTEM_OF_UNDYING));
+            a.hurtServer(a.level(), a.damageSources().generic(), 50);
+            f.state.tick(f.server);
+            for (var player : List.of(a, b, c)) {
+                helper.assertFalse(player.isAlive(), "A teammate totem cannot cancel a confirmed death");
+                helper.assertValueEqual(DEATHS.get(player.getUUID()), 1, "Each death fires exactly once");
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void creditsReturnDeliversPendingDeathOnce(GameTestHelper helper) throws Exception {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            b.getInventory().setItem(1, new ItemStack(Items.DIAMOND));
+            b.showEndCredits();
+            a.hurtServer(a.level(), a.damageSources().genericKill(), Float.MAX_VALUE);
+            var next = f.respawn(a);
+            next.setHealth(13);
+            var loaded = f.diskReload();
+            f.state.leave(next);
+            f.state.leave(b);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, loaded);
+            loaded.join(next);
+            b.wonGame = false;
+            var returned = f.server.getPlayerList().respawn(b, true, Entity.RemovalReason.CHANGED_DIMENSION);
+            f.players.add(returned);
+            helper.assertFalse(returned.isAlive(), "An End return still owes the old death");
+            helper.assertTrue(returned.getInventory().getItem(1).isEmpty(), "Vanilla drops the carried inventory");
+            helper.assertValueEqual(DEATHS.get(b.getUUID()), 1, "End return delivers one death");
+            helper.assertValueEqual(next.getHealth(), 13F, "A delayed death cannot wipe the new life");
+            var replacement = f.respawn(returned);
+            helper.assertValueEqual(replacement.getHealth(), 13F, "The debt was consumed exactly once");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void creditsDisconnectPersistsDeathUntilSameProfileRejoins(GameTestHelper helper) throws Exception {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            var profile = b.getGameProfile();
+            b.showEndCredits();
+            a.hurtServer(a.level(), a.damageSources().genericKill(), Float.MAX_VALUE);
+            f.server.getPlayerList().remove(b);
+            var next = f.respawn(a);
+            next.setHealth(13);
+            var loaded = f.diskReload();
+            f.state.leave(next);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, loaded);
+            loaded.join(next);
+            var returned = f.player(profile, p -> p.getInventory().setItem(1, new ItemStack(Items.DIAMOND)));
+            helper.assertFalse(returned.isAlive(), "Reconnect cannot bypass a credits death after restart");
+            helper.assertTrue(returned.getInventory().getItem(1).isEmpty(), "Inventory follows ordinary death rules");
+            helper.assertValueEqual(f.deaths(returned), 1, "Exactly one death during login");
+            helper.assertValueEqual(f.respawn(returned).getHealth(), 13F, "Old death cannot reset the new life");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void sameProfileReconnectAdoptsSpentPool(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            var profile = b.getGameProfile();
+            f.server.getPlayerList().remove(b);
+            a.setHealth(8);
+            a.getFoodData().setFoodLevel(7);
+            a.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 200));
+            a.hurtServer(a.level(), a.damageSources().generic(), 3);
+            var replacement = f.player(profile, p -> {
+                p.setHealth(20);
+                p.getFoodData().setFoodLevel(19);
+                // Loading saved effects precedes connection setup. addEffect would send a packet.
+                p.getActiveEffectsMap().put(MobEffects.ABSORPTION, new MobEffectInstance(MobEffects.ABSORPTION, 400, 1));
+                p.getAttribute(Attributes.MAX_ABSORPTION).setBaseValue(8);
+                p.setAbsorptionAmount(8);
+            });
+            helper.assertFalse(f.state.contains(b), "Replaced entity is no longer a member");
+            helper.assertTrue(f.state.contains(replacement), "The same UUID belongs to the new entity");
+            b.setHealth(1);
+            b.setAbsorptionAmount(0);
+            b.getFoodData().setFoodLevel(1);
+            for (var player : List.of(a, replacement)) {
+                helper.assertValueEqual(player.getHealth(), 8F, "Stale health is ignored");
+                helper.assertValueEqual(player.getFoodData().getFoodLevel(), 7, "Stale hunger is ignored");
+                helper.assertValueEqual(player.getAbsorptionAmount(), 1F, "Stale absorption cannot refill the pool");
+                helper.assertValueEqual(player.getEffect(MobEffects.ABSORPTION).getDuration(), 200, "Shared duration wins");
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void infiniteEffectClockSurvivesHandoffAndReload(GameTestHelper helper) throws Exception {
+        try (var f = new Fixture(helper)) {
+            var a = f.player();
+            var b = f.player();
+            a.setHealth(10);
+            a.addEffect(new MobEffectInstance(MobEffects.REGENERATION, -1));
+            for (int i = 0; i < 50; i++) {
+                f.state.tick(f.server);
+                a.tickCount = 1001 + i;
+                a.getEffect(MobEffects.REGENERATION).tickServer(a.level(), a, () -> {});
+            }
+            helper.assertValueEqual(a.getHealth(), 11F, "First pulse arrives after fifty shared ticks");
+            a.setGameMode(GameType.CREATIVE);
+            f.state.tick(f.server);
+            b.tickCount = 50;
+            b.getEffect(MobEffects.REGENERATION).tickServer(b.level(), b, () -> {});
+            helper.assertValueEqual(b.getHealth(), 11F, "A new leader cannot trigger a second pulse immediately");
+            var loaded = f.diskReload();
+            f.state.leave(b);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, loaded);
+            loaded.join(b);
+            for (int i = 0; i < 49; i++) {
+                loaded.tick(f.server);
+                b.tickCount = 51 + i;
+                b.getEffect(MobEffects.REGENERATION).tickServer(b.level(), b, () -> {});
+            }
+            helper.assertValueEqual(b.getHealth(), 12F, "Reload retains the remaining interval");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void sharedSoundRespectsRangeAndSource(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var victim = f.player();
+            var teammate = f.player();
+            var near = f.player();
+            var far = f.player();
+            near.setGameMode(GameType.SPECTATOR);
+            far.setGameMode(GameType.CREATIVE);
+            far.setPos(teammate.position().add(32, 0, 0));
+            for (var player : List.of(teammate, near, far)) f.takePackets(player);
+            f.state.shareHurtFeedback(victim, victim.damageSources().generic());
+            helper.assertValueEqual(f.takePackets(near).stream().filter(ClientboundSoundPacket.class::isInstance).count(),
+                    1L, "A nearby spectator hears one teammate hurt sound");
+            for (var player : List.of(teammate, far)) {
+                helper.assertFalse(f.takePackets(player).stream().anyMatch(ClientboundSoundPacket.class::isInstance),
+                        "No duplicate self sound or distant sound");
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void worldDataSurvivesDiskReload(GameTestHelper helper) throws Exception {
         try (var f = new Fixture(helper)) {
             var a = f.player();
@@ -1135,71 +1336,29 @@ public final class SharedVitalsGameTests {
             ((FoodDataAccessor) a.getFoodData()).sharedVitals$setTimer(42);
             var snapshot = FoodSnapshot.capture(a.getFoodData());
             f.state.captureAbsorptionEffect();
-            var directory = Files.createTempDirectory("shared-vitals-save-test");
-            try {
-                try (var storage = new SavedDataStorage(directory, DataFixers.getDataFixer(), f.server.registryAccess())) {
-                    storage.set(SharedVitalsState.TYPE, f.state);
-                    storage.saveAndJoin();
-                }
-                SharedVitalsState loaded;
-                try (var storage = new SavedDataStorage(directory, DataFixers.getDataFixer(), f.server.registryAccess())) {
-                    loaded = storage.get(SharedVitalsState.TYPE);
-                }
-                helper.assertTrue(loaded != null, "World data is read back from disk");
-                f.state.leave(a);
-                f.server.getDataStorage().set(SharedVitalsState.TYPE, loaded);
-                var b = f.player();
-                helper.assertValueEqual(b.getHealth(), 7F, "Saved health survives a new storage instance");
-                helper.assertValueEqual(FoodSnapshot.capture(b.getFoodData()), snapshot,
-                        "Food, saturation, exhaustion and timer survive a disk reload");
-                helper.assertValueEqual(b.getAbsorptionAmount(), 9F, "Spent absorption survives a disk reload without refilling");
-                helper.assertValueEqual(b.getEffect(MobEffects.ABSORPTION).getDuration(), 600,
-                        "The absorption lifetime survives a disk reload");
-                helper.assertValueEqual(b.getEffect(MobEffects.ABSORPTION).getAmplifier(), 2,
-                        "The absorption strength survives a disk reload");
-                helper.assertValueEqual(b.getEffect(MobEffects.SPEED).getDuration(), 200,
-                        "Other shared status effects survive a real saved-data reload");
-                helper.assertValueEqual(b.getEffect(MobEffects.REGENERATION).getDuration(), 51,
-                        "Reloading does not refresh the regeneration timer");
-            } finally {
-                try (var paths = Files.walk(directory)) {
-                    for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-                }
-            }
+            var loaded = f.diskReload();
+            f.state.leave(a);
+            f.server.getDataStorage().set(SharedVitalsState.TYPE, loaded);
+            var b = f.player();
+            helper.assertValueEqual(b.getHealth(), 7F, "Saved health survives a new storage instance");
+            helper.assertValueEqual(FoodSnapshot.capture(b.getFoodData()), snapshot,
+                    "Food, saturation, exhaustion and timer survive a disk reload");
+            helper.assertValueEqual(b.getAbsorptionAmount(), 9F, "Spent absorption survives a disk reload without refilling");
+            helper.assertValueEqual(b.getEffect(MobEffects.ABSORPTION).getDuration(), 600,
+                    "The absorption lifetime survives a disk reload");
+            helper.assertValueEqual(b.getEffect(MobEffects.ABSORPTION).getAmplifier(), 2,
+                    "The absorption strength survives a disk reload");
+            helper.assertValueEqual(b.getEffect(MobEffects.SPEED).getDuration(), 200,
+                    "Other shared status effects survive a real saved-data reload");
+            helper.assertValueEqual(b.getEffect(MobEffects.REGENERATION).getDuration(), 51,
+                    "Reloading does not refresh the regeneration timer");
         }
         helper.succeed();
     }
 
-    private static String currentGeneration() throws ReflectiveOperationException {
+    static String currentGeneration() throws ReflectiveOperationException {
         return (String) Class.forName("dev.linkedhardcore.fabric.LinkedHardcoreMod")
                 .getMethod("currentDeathGeneration").invoke(null);
-    }
-
-    @GameTest
-    public void linkedDeathCommitsBeforeCompanionListener(GameTestHelper helper) throws Exception {
-        if (!companionAvailable(helper)) {
-            helper.succeed();
-            return;
-        }
-        try (var f = new Fixture(helper)) {
-            f.linkedMode(true);
-            var victim = f.player();
-            String generation = currentGeneration();
-            // Invoke only our callback. No other AFTER_DEATH listener can create the record.
-            f.state.died(victim, victim.damageSources().genericKill());
-            helper.assertTrue(f.state.waitingForTransfer() && !f.state.isDirty(), "Ended world flushed immediately");
-            var outbox = FabricLoader.getInstance().getConfigDir().resolve("linkedhardcore/death-outbox.json");
-            var deaths = JsonParser.parseString(Files.readString(outbox)).getAsJsonObject().getAsJsonArray("deaths");
-            int matches = 0;
-            for (var entry : deaths) {
-                var death = entry.getAsJsonObject();
-                if (death.get("playerUuid").getAsString().equals(victim.getUUID().toString())
-                        && death.get("generationId").getAsString().equals(generation)) matches++;
-            }
-            helper.assertValueEqual(matches, 1, "One durable record before the companion listener runs");
-            helper.assertValueEqual(f.deathFrames(victim.getUUID()), 0, "Preparation never sends a duplicate frame");
-        }
-        helper.succeed();
     }
 
     @GameTest
@@ -1218,7 +1377,7 @@ public final class SharedVitalsGameTests {
             helper.assertTrue(b.isAlive() && b.isSpectator(), "Survivors wait safely in spectator");
             helper.assertTrue(f.state.waitingForTransfer(), "The ended source run is latched");
             if (SharedVitalsSettings.linkedHardcoreInstalled()) {
-                helper.assertValueEqual(f.deathFrames(a.getUUID()), 1, "Actual Linked Hardcore sends exactly one PLAYER_DIED frame");
+                helper.assertValueEqual(f.reportedDeaths(), List.of(a.getUUID()), "Only the original death is reported");
             }
         }
         helper.succeed();
@@ -1293,7 +1452,7 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
-    public void endedLinkedWorldRequiresExplicitStandaloneRecovery(GameTestHelper helper) throws Exception {
+    public void endedLinkedWorldRequiresExplicitStandaloneRecovery(GameTestHelper helper) {
         try (var f = new Fixture(helper)) {
             var a = f.player();
             a.getFoodData().setFoodLevel(8);
@@ -1324,9 +1483,10 @@ public final class SharedVitalsGameTests {
     }
 
     @GameTest
-    public void linkedCommandRequiresOperatorAndInstalledMod(GameTestHelper helper) throws Exception {
+    public void linkedCommandRequiresOperatorAndInstalledMod(GameTestHelper helper) {
         try (var f = new Fixture(helper)) {
             var a = f.player();
+            f.expectCommandFailure(a, "sharedvitals status", false);
             f.expectCommandFailure(a, "sharedvitals linkedhardcore true", false);
             helper.assertFalse(f.settings.linkedHardcore(), "Non-operators cannot change the setting");
             helper.assertValueEqual(f.command(a, "sharedvitals status", true), 1, "Operators can inspect status");
@@ -1435,84 +1595,6 @@ public final class SharedVitalsGameTests {
         helper.succeed();
     }
 
-    @GameTest
-    public void actualLinkedHardcoreWaitAndCountdownAreCompatible(GameTestHelper helper) throws Exception {
-        if (!companionAvailable(helper)) {
-            helper.succeed();
-            return;
-        }
-        try (var f = new Fixture(helper)) {
-            f.linkedMode(true);
-            var a = f.player();
-            var b = f.player();
-            Class<?> configType = Class.forName("dev.linkedhardcore.fabric.config.ModConfig");
-            Class<?> notifierType = Class.forName("dev.linkedhardcore.fabric.death.TransferReadyNotifier");
-            Class<?> countdownType = Class.forName("dev.linkedhardcore.fabric.death.TransferCountdown");
-            Object config = configType.getConstructor(String.class, int.class, int.class).newInstance("test", 10, 0);
-            int[] ready = {0};
-            Object notifier = Proxy.newProxyInstance(notifierType.getClassLoader(), new Class<?>[]{notifierType},
-                    (proxy, method, args) -> { ready[0]++; return null; });
-            Object countdown = countdownType.getConstructor(configType, notifierType).newInstance(config, notifier);
-            countdownType.getMethod("waitForServer", MinecraftServer.class).invoke(countdown, f.server);
-            helper.assertTrue(f.state.waitingForTransfer(), "Actual WAIT_FOR_SERVER latches sources without a local death");
-            helper.assertTrue(a.isSpectator() && b.isSpectator(), "Actual wait flow leaves everyone in spectator");
-            countdownType.getMethod("start", MinecraftServer.class).invoke(countdown, f.server);
-            countdownType.getMethod("tick", MinecraftServer.class).invoke(countdown, f.server);
-            helper.assertValueEqual(ready[0], 1, "Actual countdown still signals TRANSFER_READY");
-            helper.assertValueEqual(DEATHS.get(a.getUUID()) + DEATHS.get(b.getUUID()), 0, "Remote deaths create no local deaths");
-        }
-        try (var f = new Fixture(helper)) {
-            f.linkedMode(true);
-            var a = f.player();
-            Class<?> configType = Class.forName("dev.linkedhardcore.fabric.config.ModConfig");
-            Class<?> notifierType = Class.forName("dev.linkedhardcore.fabric.death.TransferReadyNotifier");
-            Class<?> countdownType = Class.forName("dev.linkedhardcore.fabric.death.TransferCountdown");
-            Object config = configType.getConstructor(String.class, int.class, int.class).newInstance("test", 10, 0);
-            Object notifier = Proxy.newProxyInstance(notifierType.getClassLoader(), new Class<?>[]{notifierType},
-                    (proxy, method, args) -> null);
-            Object countdown = countdownType.getConstructor(configType, notifierType).newInstance(config, notifier);
-            countdownType.getMethod("start", MinecraftServer.class).invoke(countdown, f.server);
-            helper.assertTrue(f.state.waitingForTransfer() && a.isSpectator(), "Direct PREPARE_TRANSFER also latches the source");
-        }
-        helper.succeed();
-    }
-
-    @GameTest
-    public void actualLinkedWaitRespawnsVictimWithoutReopeningRun(GameTestHelper helper) throws Exception {
-        if (!companionAvailable(helper)) {
-            helper.succeed();
-            return;
-        }
-        try (var f = new Fixture(helper)) {
-            f.linkedMode(true);
-            var a = f.player();
-            var b = f.player();
-            a.hurtServer(a.level(), a.damageSources().genericKill(), Float.MAX_VALUE);
-            Class<?> configType = Class.forName("dev.linkedhardcore.fabric.config.ModConfig");
-            Class<?> notifierType = Class.forName("dev.linkedhardcore.fabric.death.TransferReadyNotifier");
-            Class<?> countdownType = Class.forName("dev.linkedhardcore.fabric.death.TransferCountdown");
-            Object config = configType.getConstructor(String.class, int.class, int.class).newInstance("test", 10, 0);
-            Object notifier = Proxy.newProxyInstance(notifierType.getClassLoader(), new Class<?>[]{notifierType},
-                    (proxy, method, args) -> null);
-            Object countdown = countdownType.getConstructor(configType, notifierType).newInstance(config, notifier);
-            countdownType.getMethod("waitForServer", MinecraftServer.class).invoke(countdown, f.server);
-            var replacement = a.connection.player;
-            helper.assertTrue(replacement != a && replacement.isAlive(), "Linked Hardcore uses vanilla respawn for the dead victim");
-            helper.assertTrue(replacement.isSpectator() && b.isSpectator(), "Victim and survivors remain spectators");
-            helper.assertTrue(f.state.waitingForTransfer(), "Vanilla respawn leaves the source run ended");
-            helper.assertValueEqual(f.deathFrames(a.getUUID()), 1, "Wait/respawn produces no second death report");
-        }
-        helper.succeed();
-    }
-
-    private static boolean companionAvailable(GameTestHelper helper) {
-        boolean loaded = SharedVitalsSettings.linkedHardcoreInstalled();
-        if (Boolean.getBoolean("sharedvitals.gametest.requireLinkedHardcore")) {
-            helper.assertTrue(loaded, "The requested Linked Hardcore mod did not load");
-        }
-        return loaded;
-    }
-
     public static final class Selector {
         static String selected;
         public static boolean isModifierActive(String id) { return id.equals(selected); }
@@ -1536,6 +1618,7 @@ public final class SharedVitalsGameTests {
     }
 
     static final class Fixture implements AutoCloseable {
+        final CompanionJournal journal = new CompanionJournal();
         final GameTestHelper helper;
         final MinecraftServer server;
         final SharedVitalsState state;
@@ -1569,7 +1652,10 @@ public final class SharedVitalsGameTests {
         ServerPlayer player(Consumer<ServerPlayer> beforeJoin) {
             // Vanilla's deprecated helper hardcodes creative mode, even after setGameMode.
             // Use actual ServerPlayer instances and normal login/respawn events instead.
-            var profile = new GameProfile(UUID.randomUUID(), "vitals" + players.size());
+            return player(new GameProfile(UUID.randomUUID(), "vitals" + players.size()), beforeJoin);
+        }
+
+        ServerPlayer player(GameProfile profile, Consumer<ServerPlayer> beforeJoin) {
             var cookie = CommonListenerCookie.createInitial(profile, false);
             var player = new ServerPlayer(server, helper.getLevel(), profile, ClientInformation.createDefault());
             // Direct placement skips vanilla's spawn search. World origin is solid in 26.3's test world.
@@ -1577,13 +1663,34 @@ public final class SharedVitalsGameTests {
             helper.assertFalse(player.isInWall(), "Test players start in open space");
             beforeJoin.accept(player);
             var connection = new Connection(PacketFlow.SERVERBOUND);
-            channels.put(player.getUUID(), new EmbeddedChannel(connection));
+            var previous = channels.put(player.getUUID(), new EmbeddedChannel(connection));
+            if (previous != null) previous.finishAndReleaseAll();
+            DEATHS.putIfAbsent(player.getUUID(), 0);
             server.getPlayerList().placeNewPlayer(connection, player, cookie);
             players.add(player);
-            DEATHS.putIfAbsent(player.getUUID(), 0);
             player.setGameMode(GameType.SURVIVAL);
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
             return player;
+        }
+
+        SharedVitalsState diskReload() throws IOException {
+            var directory = Files.createTempDirectory("shared-vitals-save-test");
+            try {
+                try (var storage = new SavedDataStorage(directory, DataFixers.getDataFixer(), server.registryAccess())) {
+                    storage.set(SharedVitalsState.TYPE, state);
+                    storage.saveAndJoin();
+                }
+                SharedVitalsState loaded;
+                try (var storage = new SavedDataStorage(directory, DataFixers.getDataFixer(), server.registryAccess())) {
+                    loaded = storage.get(SharedVitalsState.TYPE);
+                }
+                helper.assertTrue(loaded != null, "World data is read back from disk");
+                return loaded;
+            } finally {
+                try (var paths = Files.walk(directory)) {
+                    for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+                }
+            }
         }
 
         ServerPlayer respawn(ServerPlayer oldPlayer) {
@@ -1600,23 +1707,27 @@ public final class SharedVitalsGameTests {
             }
         }
 
-        int command(ServerPlayer player, String command, boolean operator) throws CommandSyntaxException {
-            var source = player.createCommandSourceStack().withPermission(
-                    operator ? LevelBasedPermissionSet.GAMEMASTER : PermissionSet.NO_PERMISSIONS);
-            return server.getCommands().getDispatcher().execute(command, source);
+        int command(ServerPlayer player, String command, boolean operator) {
+            // Use the server's parser and executor on every target. A permission denial
+            // can reject the command during parsing, before a result callback runs.
+            int[] result = {0};
+            var source = player.createCommandSourceStack()
+                    .withPermission(operator ? LevelBasedPermissionSet.GAMEMASTER : PermissionSet.NO_PERMISSIONS)
+                    .withCallback((success, value) -> result[0] = success ? value : 0);
+            server.getCommands().performPrefixedCommand(source, command);
+            return result[0];
         }
 
-        void expectCommandFailure(ServerPlayer player, String command, boolean operator) throws CommandSyntaxException {
-            try {
-                command(player, command, operator);
-                throw helper.assertionException("Command unexpectedly succeeded: " + command);
-            } catch (CommandSyntaxException expected) {
-                // Required permission, missing companion mod, or ended-run guard rejected it.
-            }
+        void expectCommandFailure(ServerPlayer player, String command, boolean operator) {
+            helper.assertValueEqual(command(player, command, operator), 0, "Command must be rejected: " + command);
         }
 
-        int deathFrames(UUID victim) {
-            int count = 0;
+        int deaths(ServerPlayer player) {
+            return DEATHS.get(player.getUUID());
+        }
+
+        List<UUID> reportedDeaths() {
+            var deaths = new ArrayList<UUID>();
             for (var channel : channels.values()) {
                 Object packet;
                 while ((packet = channel.readOutbound()) != null) {
@@ -1624,18 +1735,16 @@ public final class SharedVitalsGameTests {
                             && custom.payload().type().id().toString().equals("linkedhardcore:main")) {
                         try {
                             byte[] frame = (byte[]) custom.payload().getClass().getMethod("data").invoke(custom.payload());
-                            if (frame.length == 0) continue;
-                            helper.assertFalse(frame[0] == 0x01, "Legacy deaths lack world identity");
-                            if (frame[0] != 0x09) continue;
-                            var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame));
+                            // Legacy PLAYER_DIED contains a UUID. WORLD_PLAYER_DIED adds a generation ID.
+                            if (frame.length == 0 || (frame[0] != 0x01 && frame[0] != 0x09)) continue;
+                            var payload = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));
                             try {
-                                buffer.readByte();
-                                helper.assertValueEqual(buffer.readUUID(), victim, "Original victim");
-                                helper.assertValueEqual(buffer.readUtf(), currentGeneration(), "Current world generation");
-                                helper.assertFalse(buffer.isReadable(), "No trailing death payload");
-                                count++;
+                                deaths.add(payload.readUUID());
+                                helper.assertTrue(frame[0] == 0x09, "Legacy deaths lack world identity");
+                                helper.assertValueEqual(payload.readUtf(), currentGeneration(), "Current world generation");
+                                helper.assertFalse(payload.isReadable(), "Death report has no trailing data");
                             } finally {
-                                buffer.release();
+                                payload.release();
                             }
                         } catch (ReflectiveOperationException error) {
                             throw new IllegalStateException(error);
@@ -1643,7 +1752,7 @@ public final class SharedVitalsGameTests {
                     }
                 }
             }
-            return count;
+            return deaths;
         }
 
         List<Object> takePackets(ServerPlayer player) {
@@ -1669,6 +1778,7 @@ public final class SharedVitalsGameTests {
             server.setDifficulty(originalDifficulty, true);
             if (settings != null) linkedMode(originalLinkedMode);
             for (var channel : channels.values()) channel.finishAndReleaseAll();
+            journal.close();
         }
     }
 }

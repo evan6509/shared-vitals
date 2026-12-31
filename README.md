@@ -50,7 +50,8 @@ and use `shared-vitals-server.jar`. Each release includes `CHANGELOG.md` and `SH
   A totem held by the victim can save the group before death is confirmed.
 - When one player actually dies, all participating online players die. Other
   players' totems cannot stop that shared death. Ordinary death drops and
-  `keepInventory` behavior still apply.
+  `keepInventory` behavior still apply. Players watching the End credits receive
+  their death on return, even if another player has already respawned.
 - The first player to respawn starts the next life with full health, 20 food,
   5 saturation, and no absorption. Later respawns join the current pool without
   refilling it. Normal Minecraft respawn rules apply, including hardcore restrictions.
@@ -68,8 +69,9 @@ The shared health cap is the smallest maximum health among living participants,
 so health-changing effects cannot leave different players with different values.
 Food ticks, peaceful regeneration, and status-effect ticks use the first living
 participant to join as their vanilla context (including dimension-specific
-gamerules and location-dependent effect behavior). Shared effects have one clock;
-joining does not restart it, and it pauses while no participants are online.
+gamerules and location-dependent effect behavior). Shared effects have one clock.
+Infinite effects keep their timing across leader changes and saved-world
+reloads. The clock pauses while no participants are online.
 Teams and configurable sharing groups are not included.
 
 ## Linked Hardcore integration
@@ -102,6 +104,13 @@ the death for retry before saving the ended world. Linked Hardcore sends the
 report. Shared Vitals puts surviving participants into spectator without killing
 teammates or creating extra death reports. Linked Hardcore handles its wait/countdown, death counters, run timer,
 proxy transfer, and world reset as usual. A totem save does not end the run.
+
+If someone still owes a standalone death from the End credits when integration
+starts, they enter spectator mode in that world. This keeps the old death from
+triggering a transfer. The obligation stays with the saved world and applies
+if they return to survival or adventure there in standalone mode. If integration
+starts before the first standalone respawn, new arrivals also wait in spectator.
+After a real respawn opens the next life, they can switch to survival or adventure.
 
 Proxy wait/countdown messages also mark the source world as ended, including
 when a death occurred on another occupied backend or a proxy restart recovered
@@ -150,15 +159,15 @@ release builds.
 The repository includes headless GameTests and Python release-tool tests. See
 [the local checks and optional companion run](docs/DEVELOPMENT.md#local-checks)
 for commands, including the `-Pfabric_version=0.156.0+26.2` override when loading
-the real Linked Hardcore JAR. Without that JAR, companion-specific assertions
-are skipped. Test coverage does not establish connected-client gameplay, a real
-Velocity handoff, or a world-reset deployment; those need manual validation.
+the real Linked Hardcore JAR. Only runs with that JAR register the five companion
+tests. Connected clients, Velocity handoffs and world resets still need manual
+validation.
 
 ## Contributing and releases
 
 Work on `codex/development`. Merge into `main` when you want a release.
 Pushes to `codex/development` and pull requests targeting it or `main` run
-Python release-tool tests, wrapper builds, headless standalone GameTests, and JAR
+Python release-tool tests, wrapper builds, standalone and Linked Hardcore GameTests, and JAR
 verification for both 26.2 and 26.3, plus the server plugin build and test matrix.
 
 Every push to `main` triggers the release workflow, including direct commits and

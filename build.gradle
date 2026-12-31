@@ -83,11 +83,16 @@ if (modifierTest.isPresent()) {
     if (!linkedHardcoreJar.isPresent() || !(modifierTest.get() in ['none', 'sharedvitals', 'manhunt', 'deathswap'])) {
         throw new GradleException("modifierTest requires a linkedHardcoreJar and a valid modifier ID or none")
     }
-    processGametestResources {
-        filesMatching('fabric.mod.json') {
-            filter { line -> line.replace('SharedVitalsGameTests', 'ModifierSelectionGameTests') }
-        }
+}
+processGametestResources {
+    def entrypoints = ['com.evanchubbuck.sharedvitals.SharedVitalsGameTests']
+    if (modifierTest.isPresent()) {
+        entrypoints = ['com.evanchubbuck.sharedvitals.ModifierSelectionGameTests']
+    } else if (linkedHardcoreJar.isPresent()) {
+        entrypoints.add('com.evanchubbuck.sharedvitals.LinkedHardcoreGameTests')
     }
+    inputs.property('testEntrypoints', entrypoints)
+    filesMatching('fabric.mod.json') { expand testEntrypoints: groovy.json.JsonOutput.toJson(entrypoints) }
 }
 
 loom {
@@ -103,8 +108,21 @@ loom {
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest-results.xml"
             if (modifierTest.isPresent()) vmArg "-Dsharedvitals.gametest.modifier=${modifierTest.get()}"
-            if (linkedHardcoreJar.isPresent()) vmArg '-Dsharedvitals.gametest.requireLinkedHardcore=true'
             runDir project.relativePath(layout.buildDirectory.dir('gametest').get().asFile)
+        }
+    }
+}
+
+// A fresh test backend has no operator-supplied server ID. Never replace an existing fixture.
+if (linkedHardcoreJar.isPresent()) {
+    tasks.named('runGametest') {
+        def config = layout.buildDirectory.file('gametest/config/linkedhardcore/config.json')
+        doFirst {
+            def file = config.get().asFile
+            if (!file.exists()) {
+                file.parentFile.mkdirs()
+                file.setText('{"serverId":"shared-vitals-test","ackTimeoutSeconds":10,"transferCountdownSeconds":5}', 'UTF-8')
+            }
         }
     }
 }
