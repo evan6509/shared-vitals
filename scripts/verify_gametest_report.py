@@ -15,6 +15,8 @@ REQUIRED_TESTS = {
     "natural_regeneration_uses_shared_health_cap",
     "shared_death_and_respawns",
     "world_data_survives_disk_reload",
+    "partial_respawn_leader_changes_within_tick",
+    "idle_pool_stays_clean_until_mutable_state_changes",
     "linked_respawns_and_late_arrivals_stay_spectator",
     "ended_linked_world_requires_explicit_standalone_recovery",
 }

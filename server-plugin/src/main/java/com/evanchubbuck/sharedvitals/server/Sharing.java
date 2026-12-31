@@ -39,7 +39,7 @@ final class Sharing implements Listener {
 
     private final class Session {
         final Player player;
-        final Pool.Member member = new Pool.Member();
+        volatile Pool.Member member;
         volatile Runnable cancel = () -> {};
         volatile boolean respawn;
         Vitals last;
@@ -47,6 +47,12 @@ final class Sharing implements Listener {
 
         Session(Player player) {
             this.player = player;
+        }
+
+        // watch() may run off-region for already online players.
+        Pool.Member member() {
+            if (member == null) member = new Pool.Member(player.getUniqueId());
+            return member;
         }
 
         void retire() {
@@ -62,17 +68,37 @@ final class Sharing implements Listener {
                 return;
             }
             if (player.isDead() || player.getHealth() <= 0 || applying) return;
-            var observed = Vitals.read(player);
-            var target = reconcile(observed);
             applying = true;
             try {
+                var observed = platform.read(player);
+                Vitals target;
+                boolean entering = last == null || respawn;
+                if (entering) {
+                    var admission = pool.admission(member(), respawn);
+                    if (admission.effects() != null) {
+                        Vitals.applyEffects(player, observed, admission.effects());
+                        if (sessions.get(player) != this || !platform.owns(player) || !player.isOnline()
+                                || !eligible(player) || player.isDead() || player.getHealth() <= 0) return;
+                        observed = platform.read(player);
+                    }
+                    double maximum = player.getMaxHealth();
+                    synchronized (pool) {
+                        // If another region advanced the life or changed effects, retry next tick.
+                        if (!pool.current(admission)) return;
+                        target = pool.update(member, null, observed, maximum, respawn, false);
+                    }
+                    fed = respawn = false;
+                } else {
+                    target = reconcile(observed);
+                }
                 if (target == null) {
                     last = null;
                     player.setHealth(0);
                 } else {
-                    target.apply(player, observed);
+                    if (!entering) Vitals.applyEffects(player, observed, target.effects());
+                    target.applyAmounts(player, observed);
                     // Read back floats, absorption capacity and any plugin vetoes.
-                    last = Vitals.read(player);
+                    last = platform.read(player);
                 }
             } finally {
                 applying = false;
@@ -121,9 +147,9 @@ final class Sharing implements Listener {
         var session = sessions.get(player);
         if (session == null) return;
         try {
-            if (platform.owns(player) && session.last != null && !session.applying
+            if (platform.owns(player) && session.last != null && !session.applying && !session.respawn
                     && eligible(player) && !player.isDead() && player.getHealth() > 0) {
-                session.reconcile(Vitals.read(player));
+                session.reconcile(platform.read(player));
             }
         } finally {
             session.retire();
@@ -136,7 +162,7 @@ final class Sharing implements Listener {
         var player = event.getEntity();
         var session = sessions.get(player);
         if (session != null && platform.owns(player) && eligible(player)) {
-            pool.death(session.member);
+            pool.death(session.member());
             // Folia can restore the same entity without a Bukkit respawn event.
             // The next living tick completes this transition on its new owner.
             session.respawn = true;
@@ -159,10 +185,10 @@ final class Sharing implements Listener {
         }
     }
 
-    private boolean follower(Entity entity) {
+    private boolean suppress(Entity entity, boolean foodHealing) {
         var session = sessions.get(entity);
         return session != null && platform.owns(session.player) && eligible(session.player)
-                && pool.follower(session.member);
+                && (foodHealing ? pool.suppressFoodHealing(session.member) : pool.follower(session.member));
     }
 
     // Vanilla keeps armor, damage cooldowns, totems, instant potions and food
@@ -171,7 +197,7 @@ final class Sharing implements Listener {
     public void damage(EntityDamageEvent event) {
         switch (event.getCause()) {
             case STARVATION, POISON, WITHER -> {
-                if (follower(event.getEntity())) event.setCancelled(true);
+                if (suppress(event.getEntity(), false)) event.setCancelled(true);
             }
             default -> {}
         }
@@ -180,8 +206,11 @@ final class Sharing implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void heal(EntityRegainHealthEvent event) {
         switch (event.getRegainReason()) {
-            case REGEN, SATIATED, MAGIC_REGEN -> {
-                if (follower(event.getEntity())) event.setCancelled(true);
+            case SATIATED -> {
+                if (suppress(event.getEntity(), true)) event.setCancelled(true);
+            }
+            case REGEN, MAGIC_REGEN -> {
+                if (suppress(event.getEntity(), false)) event.setCancelled(true);
             }
             default -> {}
         }
@@ -190,8 +219,11 @@ final class Sharing implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void exhaustion(EntityExhaustionEvent event) {
         switch (event.getExhaustionReason()) {
-            case REGEN, HUNGER_EFFECT -> {
-                if (follower(event.getEntity())) event.setCancelled(true);
+            case REGEN -> {
+                if (suppress(event.getEntity(), true)) event.setCancelled(true);
+            }
+            case HUNGER_EFFECT -> {
+                if (suppress(event.getEntity(), false)) event.setCancelled(true);
             }
             default -> {}
         }

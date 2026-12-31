@@ -27,6 +27,7 @@ starting Minecraft.
 ```sh
 ./gradlew --no-daemon --max-workers=2 clean build gametestClasses
 ./gradlew --no-daemon --max-workers=2 -Pminecraft_version=26.3 clean build gametestClasses
+./gradlew -p server-plugin --no-daemon --max-workers=1 build
 python3 -m unittest discover -s tests -v
 python3 scripts/verify_jar.py build/libs/shared-vitals-0.1.0+mc26.2.jar 0.1.0+mc26.2
 python3 scripts/verify_jar.py out/mc26.3/libs/shared-vitals-0.1.0+mc26.3.jar 0.1.0+mc26.3
@@ -76,7 +77,7 @@ In both Minecraft versions,
 `forceAddEffect` replaces the mapped instance and refreshes existing modifiers;
 the tests protect those assumptions without removing and restarting effects.
 
-Linked Hardcore coverage checks the opt-in command and permissions, configuration
+Linked Hardcore coverage checks automatic detection, explicit overrides, permissions, configuration
 persistence/failure handling, original-death-only handling, totems, late arrivals,
 proxy respawns, ended-run persistence, fresh-world initialization, and migration
 of existing saved data. The mode is stored per backend in
@@ -88,9 +89,10 @@ standalone pool in the same world. Return intended participants to survival or
 adventure. The command is available only for an ended world with integration
 disabled.
 
-Linked Hardcore compatibility is unverified on 26.3. To load the real Linked
-Hardcore mod on 26.2 and exercise its wait/countdown hooks and outbound
-`PLAYER_DIED` frame, supply its built JAR:
+To load the real Linked
+Hardcore mod on 26.2, supply its built JAR with the durable death API. The
+suite checks the outbox before the companion listener runs, the wait/countdown
+hooks, and the victim UUID and generation in the `0x09` death frame.
 
 ```sh
 ./gradlew --no-daemon --max-workers=2 runGametest \
@@ -100,14 +102,23 @@ Hardcore mod on 26.2 and exercise its wait/countdown hooks and outbound
 
 The companion JAR is an optional test runtime dependency. Standalone runs exercise
 the linked-state tests and skip actual-companion assertions. If you set
-`-PlinkedHardcoreJar`, the path must exist and the two companion tests require
+`-PlinkedHardcoreJar`, the path must exist and the companion tests require
 Fabric to load `linkedhardcore`. The optional transfer mixin targets Linked Hardcore's
 `TransferCountdown.waitForServer(MinecraftServer)` and
 `TransferCountdown.start(MinecraftServer)`. No protocol opcodes or proxy state
 files are modified.
 
-For full deployment validation, install both mods on every backend, enable the
-mode through each backend console, and connect two real clients through Velocity.
+For the selector smoke test, use a clean disposable project copy. Put the
+matching Manhunt and Death Swap JARs in `build/gametest/mods` and write
+`{"modifier":"sharedvitals"}` to `build/gametest/config/linkedhardcore/modifier.json`.
+Add `-PmodifierTest=sharedvitals` to the companion command above. Repeat with
+a new fixture and matching assignment and property for `none`, `manhunt` and
+`deathswap`. Omitting the assignment tests the multi-modifier default of `none`.
+This selects a separate GameTest entrypoint. For 26.3 use `out/mc26.3` instead
+of `build`, set `-Pminecraft_version=26.3` and drop the 26.2 Fabric API override.
+
+For full deployment validation, install matching mods on every backend, select
+`/linkedhardcore modifier sharedvitals`, and connect two real clients through Velocity.
 Check one death count, spectator/countdown behavior, fresh-world health/food,
 reconnects during waiting, proxy/backend restart recovery, and a second death
 after rotating back to a reset backend. The companion GameTests exercise its
@@ -124,14 +135,18 @@ tests do not establish client behavior or compatibility with other mods.
 `.github/workflows/ci.yml` checks development pushes and pull requests targeting
 `main` or `codex/development`. Its 26.2 and 26.3 jobs each build the target,
 run headless standalone GameTests, and verify the gameplay report and installable JAR.
+The aggregate check also requires the Java 25 server plugin build, including the
+Spigot loader tests and the Spigot, Paper, Purpur and Folia suites on both targets.
+Keep LinkedHardcoreCompat in production sources. The archive check requires it
+and rejects GameTest classes, including selector fixtures and nested types.
 
-`.github/workflows/release.yml` runs on pushes to `main` only. Once both targets
-pass the same build and gameplay checks, it creates a draft, uploads the assets,
+`.github/workflows/release.yml` runs on pushes to `main` only. Once the plugin and both Fabric targets
+pass their checks, it creates a draft, uploads the assets,
 downloads them to verify their checksums, and publishes the release. A failed upload or verification
 leaves a draft that can be retried by rerunning the same workflow.
 
 Release versions are `0.1.<release workflow run number>`, beginning with `0.1.1`.
-Reruns keep the same version. Each JAR's metadata includes its target suffix.
+Reruns keep the same version. Each Fabric JAR's metadata includes its target suffix.
 The local version defaults to `0.1.0`; CI overrides it with `SHARED_VITALS_VERSION`.
 The workflow never commits version bumps or changelogs back to either branch.
 
@@ -139,8 +154,9 @@ Each release includes:
 
 - `shared-vitals-<version>+mc26.2.jar`
 - `shared-vitals-<version>+mc26.3.jar`
+- `shared-vitals-server.jar` for both plugin targets
 - `CHANGELOG.md`, also shown in the release description
-- `SHA256SUMS` for both JARs and the changelog
+- `SHA256SUMS` for all three JARs and the changelog
 
 The changelog lists non-merge commit subjects since the newest published release
 that is an ancestor of the released commit. The first release includes all commits.

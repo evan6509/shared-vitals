@@ -20,21 +20,26 @@ public final class SharedVitalsMod implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> SharedVitalsCommands.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTING.register(SharedVitalsSettings::start);
         ServerLifecycleEvents.SERVER_STOPPED.register(SharedVitalsSettings::stop);
-        ServerPlayerEvents.JOIN.register(player -> SharedVitalsState.get(player.level().getServer()).join(player));
-        ServerPlayerEvents.LEAVE.register(player -> SharedVitalsState.get(player.level().getServer()).leave(player));
-        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
-                SharedVitalsState.get(newPlayer.level().getServer()).respawn(oldPlayer, newPlayer, alive));
+        ServerPlayerEvents.JOIN.register(player -> {
+            if (LinkedHardcoreCompat.active()) SharedVitalsState.get(player.level().getServer()).join(player);
+        });
+        ServerPlayerEvents.LEAVE.register(player -> {
+            if (LinkedHardcoreCompat.active()) SharedVitalsState.get(player.level().getServer()).leave(player);
+        });
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (LinkedHardcoreCompat.active()) SharedVitalsState.get(newPlayer.level().getServer()).respawn(oldPlayer, newPlayer, alive);
+        });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            if (entity instanceof ServerPlayer player) {
+            if (entity instanceof ServerPlayer player && LinkedHardcoreCompat.active()) {
                 SharedVitalsState.get(player.level().getServer()).died(player, source);
             }
         });
-        ServerTickEvents.START_SERVER_TICK.register(server -> SharedVitalsState.get(server).tick(server));
-        ServerTickEvents.END_SERVER_TICK.register(server -> {
-            var state = SharedVitalsState.get(server);
-            state.captureAbsorptionEffect();
-            state.setDirty();
+        ServerTickEvents.START_SERVER_TICK.register(server -> {
+            if (LinkedHardcoreCompat.active()) SharedVitalsState.get(server).tick(server);
         });
-        LOGGER.info("Shared Vitals initialized: survival and adventure players share health and hunger");
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (LinkedHardcoreCompat.active()) SharedVitalsState.get(server).endTick();
+        });
+        LOGGER.info("Shared Vitals hooks registered");
     }
 }

@@ -10,8 +10,9 @@ import java.util.Map;
 record Vitals(double health, double absorption, int food, float saturation, float exhaustion,
               Map<String, PotionEffect> effects) {
     static Vitals read(Player player) {
-        var effects = new HashMap<String, PotionEffect>();
-        for (var effect : player.getActivePotionEffects()) {
+        var active = player.getActivePotionEffects();
+        Map<String, PotionEffect> effects = active.isEmpty() ? Map.of() : new HashMap<>();
+        for (var effect : active) {
             if (!effect.getType().isInstant()) effects.put(effect.getType().getKey().toString(), effect);
         }
         return new Vitals(player.getHealth(), player.getAbsorptionAmount(), player.getFoodLevel(),
@@ -24,7 +25,7 @@ record Vitals(double health, double absorption, int food, float saturation, floa
                 && a.hasIcon() == b.hasIcon() && a.isInfinite() == b.isInfinite();
     }
 
-    void apply(Player player, Vitals observed) {
+    static void applyEffects(Player player, Vitals observed, Map<String, PotionEffect> effects) {
         // Changing effects can change the health cap or refill absorption. Apply amounts last.
         observed.effects.forEach((key, old) -> {
             var wanted = effects.get(key);
@@ -38,6 +39,9 @@ record Vitals(double health, double absorption, int food, float saturation, floa
                 player.addPotionEffect(wanted);
             }
         });
+    }
+
+    void applyAmounts(Player player, Vitals observed) {
         double target = Math.min(health, player.getMaxHealth());
         if (player.getHealth() != target) player.setHealth(target);
         if (player.getAbsorptionAmount() != absorption) player.setAbsorptionAmount(absorption);

@@ -6,13 +6,19 @@ import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.potion.PotionEffect;
 
 import java.util.List;
+import java.util.UUID;
+
 
 import static org.mockito.Mockito.*;
 
 /** Mutable vanilla state. Fail immediately if a scheduler accesses a player on another owner. */
 final class PlayerState {
+    UUID id = UUID.randomUUID();
+    PotionEffect boost;
+    boolean rejectEffects;
     final Player player;
     final World world = mock(World.class);
     volatile Thread owner = Thread.currentThread();
@@ -34,8 +40,14 @@ final class PlayerState {
                 case "isDead": return health == 0;
                 case "getWorld": return world;
                 case "getGameMode": return mode;
+                case "getUniqueId": return id;
                 case "getActivePotionEffects": return List.of();
-                case "getMaxHealth": return max;
+                case "addPotionEffect":
+                    if (rejectEffects) return false;
+                    boost = invocation.getArgument(0);
+                    return true;
+                case "removePotionEffect": boost = null; break;
+                case "getMaxHealth": return maximum();
                 case "getHealth": return health;
                 case "getAbsorptionAmount": return absorption;
                 case "getFoodLevel": return food;
@@ -47,7 +59,7 @@ final class PlayerState {
                 case "setExhaustion": exhaustion = invocation.getArgument(0); break;
                 case "setHealth":
                     double next = invocation.getArgument(0);
-                    if (next < 0 || next > max) throw new AssertionError("Invalid health " + next);
+                    if (next < 0 || next > maximum()) throw new AssertionError("Invalid health " + next);
                     health = (float) next;
                     if (health == 0) {
                         deaths++;
@@ -59,6 +71,10 @@ final class PlayerState {
             }
             return null;
         });
+    }
+
+    private double maximum() {
+        return max + (boost == null ? 0 : 4);
     }
 
     void die(Sharing sharing) {

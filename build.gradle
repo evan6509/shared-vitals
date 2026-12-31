@@ -77,6 +77,19 @@ if (linkedHardcoreJar.isPresent()) {
     }
 }
 
+// Run the selector smoke test separately from cases that require active sharing.
+def modifierTest = providers.gradleProperty('modifierTest')
+if (modifierTest.isPresent()) {
+    if (!linkedHardcoreJar.isPresent() || !(modifierTest.get() in ['none', 'sharedvitals', 'manhunt', 'deathswap'])) {
+        throw new GradleException("modifierTest requires a linkedHardcoreJar and a valid modifier ID or none")
+    }
+    processGametestResources {
+        filesMatching('fabric.mod.json') {
+            filter { line -> line.replace('SharedVitalsGameTests', 'ModifierSelectionGameTests') }
+        }
+    }
+}
+
 loom {
     mods {
         shared_vitals { sourceSet sourceSets.main }
@@ -89,6 +102,7 @@ loom {
             source sourceSets.gametest
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/gametest-results.xml"
+            if (modifierTest.isPresent()) vmArg "-Dsharedvitals.gametest.modifier=${modifierTest.get()}"
             if (linkedHardcoreJar.isPresent()) vmArg '-Dsharedvitals.gametest.requireLinkedHardcore=true'
             runDir project.relativePath(layout.buildDirectory.dir('gametest').get().asFile)
         }

@@ -34,13 +34,12 @@ def verify(path: Path, expected_version: str) -> None:
         entrypoint = "com.evanchubbuck.sharedvitals.SharedVitalsMod"
         if metadata.get("entrypoints", {}).get("main") != [entrypoint]:
             raise ValueError("Unexpected main entrypoint")
-        jar.getinfo(entrypoint.replace(".", "/") + ".class")
-        jar.getinfo("com/evanchubbuck/sharedvitals/SharedVitalsState.class")
-        jar.getinfo("com/evanchubbuck/sharedvitals/SharedEffects.class")
-        jar.getinfo("com/evanchubbuck/sharedvitals/SharedVitalsCommands.class")
-        jar.getinfo("com/evanchubbuck/sharedvitals/SharedVitalsSettings.class")
-        jar.getinfo("com/evanchubbuck/sharedvitals/SharedVitalsMixinPlugin.class")
-        jar.getinfo("com/evanchubbuck/sharedvitals/mixin/LinkedHardcoreTransferMixin.class")
+        class_package = "com/evanchubbuck/sharedvitals/"
+        production = {
+            "SharedVitalsMod", "SharedVitalsState", "LinkedHardcoreCompat", "FoodSnapshot",
+            "SharedEffects", "SharedVitalsCommands", "SharedVitalsSettings", "SharedVitalsMixinPlugin",
+            "mixin/LinkedHardcoreTransferMixin",
+        }
         if metadata.get("mixins") != ["shared_vitals.mixins.json"]:
             raise ValueError("Missing shared vitals mixin configuration")
         mixins = json.loads(jar.read("shared_vitals.mixins.json"))
@@ -54,12 +53,18 @@ def verify(path: Path, expected_version: str) -> None:
         }
         if set(mixins.get("mixins", [])) != expected_mixins:
             raise ValueError("Unexpected gameplay mixin list")
-        for mixin in expected_mixins:
-            jar.getinfo((mixins["package"] + "." + mixin).replace(".", "/") + ".class")
-        class_package = "com/evanchubbuck/sharedvitals/"
-        test_classes = (class_package + "SharedVitalsGameTests", class_package + "DamageCooldown")
-        if any(name.startswith(test_classes) for name in jar.namelist()):
-            raise ValueError("GameTest classes must not be shipped in the mod JAR")
+        if mixins.get("package") != "com.evanchubbuck.sharedvitals.mixin":
+            raise ValueError("Unexpected mixin package")
+        production.update("mixin/" + mixin for mixin in expected_mixins)
+        for name in sorted(production):
+            jar.getinfo(class_package + name + ".class")
+        # Allow nested production types, but no same-package GameTest fixtures or helpers.
+        if "fabric-gametest" in metadata.get("entrypoints", {}) or any(
+            name.startswith(class_package) and name.endswith(".class")
+            and name[len(class_package):-6].split("$", 1)[0] not in production
+            for name in jar.namelist()
+        ):
+            raise ValueError("GameTest or unexpected classes must not be shipped in the mod JAR")
         if metadata.get("jars") or any(
             name.endswith(".jar") or (name.endswith(".class") and not name.startswith(class_package))
             for name in jar.namelist()

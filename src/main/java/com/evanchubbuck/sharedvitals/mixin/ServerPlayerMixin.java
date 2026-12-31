@@ -1,5 +1,6 @@
 package com.evanchubbuck.sharedvitals.mixin;
 
+import com.evanchubbuck.sharedvitals.LinkedHardcoreCompat;
 import com.evanchubbuck.sharedvitals.SharedVitalsState;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
@@ -14,7 +15,7 @@ public abstract class ServerPlayerMixin {
     @ModifyVariable(method = "setGameMode(Lnet/minecraft/world/level/GameType;)Z", at = @At("HEAD"), argsOnly = true)
     private GameType sharedVitals$keepEndedRunSpectator(GameType mode) {
         var player = (ServerPlayer) (Object) this;
-        if (mode.isSurvival() && player.connection != null && player.isAlive()) {
+        if (mode.isSurvival() && player.connection != null && player.isAlive() && LinkedHardcoreCompat.active()) {
             var server = player.level().getServer();
             if (server.getPlayerList().getPlayer(player.getUUID()) == player
                     && SharedVitalsState.get(server).waitingForTransfer()) {
@@ -27,6 +28,7 @@ public abstract class ServerPlayerMixin {
     @Inject(method = "tickRegeneration()V", at = @At("HEAD"), cancellable = true)
     private void sharedVitals$peacefulRegenerationOnce(CallbackInfo ci) {
         var player = (ServerPlayer) (Object) this;
+        if (!LinkedHardcoreCompat.active()) return;
         var state = SharedVitalsState.get(player.level().getServer());
         if (!state.allowPeacefulRegeneration(player)) ci.cancel();
     }

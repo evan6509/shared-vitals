@@ -19,9 +19,17 @@ public final class SharedVitalsSettings {
     private final Path file;
     private boolean linkedHardcore;
 
+    private SharedVitalsSettings() {
+        // With multiple modifiers only the core controls the mode. Leave legacy overrides untouched.
+        file = null;
+        linkedHardcore = true;
+    }
+
     SharedVitalsSettings(Path file) throws IOException {
         this.file = file;
-        if (Files.exists(file)) {
+        if (Files.notExists(file)) {
+            linkedHardcore = linkedHardcoreInstalled();
+        } else {
             try {
                 var json = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
                 var value = json.get("linkedHardcore");
@@ -37,6 +45,7 @@ public final class SharedVitalsSettings {
 
     public static SharedVitalsSettings get(MinecraftServer server) {
         return SERVERS.computeIfAbsent(server, ignored -> {
+            if (LinkedHardcoreCompat.MULTIPLE) return new SharedVitalsSettings();
             try {
                 return new SharedVitalsSettings(FabricLoader.getInstance().getConfigDir().resolve("shared-vitals.json"));
             } catch (IOException error) {
@@ -46,10 +55,12 @@ public final class SharedVitalsSettings {
     }
 
     public static void start(MinecraftServer server) {
-        if (get(server).linkedHardcore() && !linkedHardcoreInstalled()) {
+        if (!LinkedHardcoreCompat.active() || !get(server).linkedHardcore()) return;
+        if (!linkedHardcoreInstalled()) {
             throw new IllegalStateException("Shared Vitals Linked Hardcore mode is enabled, but the linkedhardcore mod "
                     + "is missing. Install it or set linkedHardcore to false in config/shared-vitals.json.");
         }
+        LinkedHardcoreCompat.deathApi();
     }
 
     public static void stop(MinecraftServer server) {
@@ -65,6 +76,7 @@ public final class SharedVitalsSettings {
     }
 
     void setLinkedHardcore(boolean enabled) throws IOException {
+        if (file == null) throw new IllegalStateException("Use /linkedhardcore modifier to select a modifier.");
         Files.createDirectories(file.toAbsolutePath().getParent());
         var json = new JsonObject();
         json.addProperty("linkedHardcore", enabled);

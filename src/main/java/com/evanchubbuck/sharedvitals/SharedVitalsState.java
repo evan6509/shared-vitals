@@ -54,6 +54,8 @@ public final class SharedVitalsState extends SavedData {
     // Runtime membership is deliberately not saved. Identity checks exclude player construction/loading.
     private final Map<UUID, ServerPlayer> members = new LinkedHashMap<>();
     private boolean applying;
+    private ServerPlayer tickLeader;
+    private FoodSnapshot savedFood = FoodSnapshot.capture(food);
     private int lastFoodTick = Integer.MIN_VALUE;
     private int lastPeacefulTick = Integer.MIN_VALUE;
 
@@ -65,6 +67,7 @@ public final class SharedVitalsState extends SavedData {
         this.initialized = initialized;
         this.health = health;
         this.food = food.restore();
+        this.savedFood = food;
         this.waitingForTransfer = waitingForTransfer;
         this.absorptionInitialized = absorptionInitialized;
         this.absorption = absorption;
@@ -96,6 +99,7 @@ public final class SharedVitalsState extends SavedData {
             return;
         }
         if (members.get(player.getUUID()) == player) return;
+        if (!initialized || !absorptionInitialized || !effects.initialized()) setDirty();
         if (absorptionInitialized) captureAbsorptionEffect();
         if (!initialized) {
             initialized = true;
@@ -109,6 +113,7 @@ public final class SharedVitalsState extends SavedData {
             absorptionEffect = copyAbsorptionEffect(player.getEffect(MobEffects.ABSORPTION));
         }
         effects.initialize(player, absorptionEffect);
+        tickLeader = null;
         members.put(player.getUUID(), player);
         ((PlayerAccessor) player).sharedVitals$setFoodData(food);
         if (player.isAlive()) {
@@ -118,6 +123,7 @@ public final class SharedVitalsState extends SavedData {
                 float supported = prepareAbsorptionCapacity(player, absorption);
                 if (supported < absorption) {
                     absorption = supported;
+                    setDirty();
                     applySharedAbsorption();
                 } else {
                     player.setAbsorptionAmount(absorption);
@@ -128,7 +134,6 @@ public final class SharedVitalsState extends SavedData {
             if (health <= 0) kill(player, player.damageSources().genericKill());
             else publishHealth(Math.min(health, maximumHealth()));
         }
-        setDirty();
     }
 
     public void leave(ServerPlayer player) {
@@ -138,17 +143,31 @@ public final class SharedVitalsState extends SavedData {
             ((PlayerAccessor) player).sharedVitals$setFoodData(FoodSnapshot.capture(food).restore());
         }
         if (removed) {
+            tickLeader = null;
             effects.detach(player);
             player.getAttribute(Attributes.MAX_ABSORPTION).removeModifier(ABSORPTION_CAPACITY);
             player.setAbsorptionAmount(player.getAbsorptionAmount());
             captureAbsorptionEffect();
             if (members.values().stream().noneMatch(member -> contains(member) && member.isAlive())) effects.freeze();
             absorptionEffect = effects.get(MobEffects.ABSORPTION);
-            setDirty();
         }
     }
 
+    @Override
+    public void setDirty(boolean dirty) {
+        super.setDirty(dirty);
+        if (!dirty) savedFood = FoodSnapshot.capture(food);
+    }
+
+    void endTick() {
+        if (!initialized || waitingForTransfer) return;
+        captureAbsorptionEffect();
+        // Vanilla mutates this object directly, even outside FoodData.tick.
+        if (!isDirty() && !savedFood.equals(FoodSnapshot.capture(food))) setDirty();
+    }
+
     public void tick(MinecraftServer server) {
+        tickLeader = null;
         effects.startTick();
         for (var member : new ArrayList<>(members.values())) {
             if (!eligible(member) || server.getPlayerList().getPlayer(member.getUUID()) != member) leave(member);
@@ -224,7 +243,16 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public boolean allowEffectTick(ServerPlayer player, MobEffectInstance effect) {
-        return isFoodLeader(player) && effects.claimTick(effect);
+        if (!isFoodLeader(player) || !effects.claimTick(effect)) return false;
+        // Hidden timers can advance even under an infinite effect.
+        for (var current = effect; current != null;
+             current = ((MobEffectInstanceAccessor) current).sharedVitals$getHiddenEffect()) {
+            if (!current.isInfiniteDuration()) {
+                setDirty();
+                break;
+            }
+        }
+        return true;
     }
 
     private void publishAbsorption() {
@@ -318,6 +346,7 @@ public final class SharedVitalsState extends SavedData {
     }
 
     private void publishHealth(float value) {
+        if (health != value) setDirty();
         health = value;
         applying = true;
         try {
@@ -327,19 +356,22 @@ public final class SharedVitalsState extends SavedData {
         } finally {
             applying = false;
         }
-        setDirty();
     }
 
     public void died(ServerPlayer player, DamageSource source) {
         if (applying || waitingForTransfer) return;
         var server = player.level().getServer();
         if (SharedVitalsSettings.get(server).linkedHardcore()) {
-            // Linked Hardcore reports ANY player death. Preserve the original event and avoid
-            // synthetic deaths/counter inflation while its proxy chooses the next world.
+            // Commit first, regardless of Fabric listener order. The companion deduplicates
+            // by victim and generation and its own listener remains the only sender.
+            if (SharedVitalsSettings.linkedHardcoreInstalled()) {
+                LinkedHardcoreCompat.preparePlayerDeath(player.getUUID());
+            }
             prepareLinkedTransfer(server);
             return;
         }
         if (!contains(player)) return;
+        tickLeader = null;
         health = 0;
         absorption = 0;
         absorptionEffect = null;
@@ -378,6 +410,8 @@ public final class SharedVitalsState extends SavedData {
     }
 
     private void resetPool(float newHealth) {
+        tickLeader = null;
+        setDirty();
         health = newHealth;
         absorption = 0;
         absorptionEffect = null;
@@ -388,8 +422,13 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public boolean isFoodLeader(ServerPlayer player) {
+        if (tickLeader != null && contains(tickLeader) && tickLeader.isAlive()) return tickLeader == player;
+        tickLeader = null;
         for (var member : members.values()) {
-            if (contains(member) && member.isAlive()) return member == player;
+            if (contains(member) && member.isAlive()) {
+                tickLeader = member;
+                return member == player;
+            }
         }
         return false;
     }
@@ -430,13 +469,15 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public void prepareLinkedTransfer(MinecraftServer server) {
-        if (!SharedVitalsSettings.get(server).linkedHardcore()) return;
+        if (waitingForTransfer || !SharedVitalsSettings.get(server).linkedHardcore()) return;
         waitingForTransfer = true;
+        tickLeader = null;
         health = 0;
         absorption = 0;
         absorptionEffect = null;
         effects.clear();
         setDirty();
         for (var online : new ArrayList<>(server.getPlayerList().getPlayers())) join(online);
+        server.getDataStorage().saveAndJoin();
     }
 }

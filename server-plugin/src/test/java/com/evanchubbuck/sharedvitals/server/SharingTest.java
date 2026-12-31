@@ -20,7 +20,16 @@ import static org.mockito.Mockito.*;
 
 class SharingTest {
     private final Map<Player, Runnable> tasks = new IdentityHashMap<>();
+    private final Map<Player, PlayerState> registryFixtures = new IdentityHashMap<>();
     private final Sharing sharing = new Sharing(new Platform(mock(Plugin.class)) {
+        @Override Vitals read(Player player) {
+            var raw = super.read(player);
+            var state = registryFixtures.get(player);
+            if (state == null || state.boost == null) return raw;
+            return new Vitals(raw.health(), raw.absorption(), raw.food(), raw.saturation(), raw.exhaustion(),
+                    Map.of("minecraft:health_boost", state.boost));
+        }
+
         @Override Runnable watch(Player player, Runnable tick, Runnable retired) {
             tasks.put(player, tick);
             return () -> tasks.remove(player);
@@ -178,8 +187,9 @@ class SharingTest {
                 default -> false;
             }, event.isCancelled());
         }
+        b.health = 18;
         a.mode = GameMode.SPECTATOR;
-        tick(a);
+        tick(a, b);
         var heal = new EntityRegainHealthEvent(b.player, 1, EntityRegainHealthEvent.RegainReason.SATIATED);
         sharing.heal(heal);
         assertFalse(heal.isCancelled());
@@ -201,5 +211,91 @@ class SharingTest {
         b.food += 4;
         tick(b, a);
         assertEquals(15, a.food);
+    }
+
+    @Test void quitBeforeDeathDeliveryOrWithLethalDelta() {
+        join(a);
+        join(b);
+        a.health = 7;
+        tick(a);
+        b.health = 8;
+        sharing.quit(new PlayerQuitEvent(b.player, null));
+        tick(a);
+        assertEquals(1, a.deaths);
+        a.respawn(sharing);
+        tick(a);
+        a.health = 12;
+        tick(a);
+        var replacement = new PlayerState();
+        replacement.id = b.id;
+        join(replacement);
+        tick(replacement, a);
+        assertEquals(1, replacement.deaths);
+        assertEquals(12, a.health);
+        replacement.respawn(sharing);
+        tick(replacement, a);
+        assertEquals(12, replacement.health);
+        sharing.quit(new PlayerQuitEvent(replacement.player, null));
+        join(b);
+        assertEquals(12, b.health);
+    }
+
+    @Test void capAppliesAfterSharedBoostAndRespectsVeto() {
+        var boost = mock(org.bukkit.potion.PotionEffect.class);
+        when(boost.getDuration()).thenReturn(200);
+        a.boost = boost;
+        a.health = 24;
+        var lower = new PlayerState();
+        lower.max = 18;
+        var veto = new PlayerState();
+        veto.rejectEffects = true;
+        // Bukkit's PotionEffectType needs a live registry. Substitute just the
+        // registry lookup while exercising real effect writes and cap readback.
+        for (var state : java.util.List.of(a, b, lower, veto)) registryFixtures.put(state.player, state);
+        join(a);
+        join(b);
+        tick(a, b);
+        assertEquals(24, a.health);
+        assertEquals(24, b.health);
+        a.die(sharing);
+        tick(b);
+        a.boost = b.boost = null;
+        a.respawn(sharing);
+        tick(a);
+        a.boost = boost;
+        a.health = 24;
+        tick(a);
+        b.respawn(sharing);
+        tick(b, a);
+        assertEquals(24, a.health);
+        assertEquals(24, b.health);
+        join(lower);
+        tick(a);
+        assertEquals(22, a.health);
+        join(veto);
+        tick(a);
+        assertEquals(20, a.health);
+        assertNull(veto.boost);
+        verify(veto.player, times(1)).addPotionEffect(boost);
+    }
+
+    @Test void foodHealAndCostUseSharedCap() {
+        b.max = b.health = 10;
+        join(a);
+        join(b);
+        tick(a);
+        for (int health : new int[]{10, 8}) {
+            a.health = health;
+            tick(a);
+            var heal = new EntityRegainHealthEvent(a.player, 1, EntityRegainHealthEvent.RegainReason.SATIATED);
+            sharing.heal(heal);
+            if (!heal.isCancelled()) a.health++;
+            var cost = new EntityExhaustionEvent(a.player, EntityExhaustionEvent.ExhaustionReason.REGEN, 6);
+            sharing.exhaustion(cost);
+            if (!cost.isCancelled()) a.exhaustion += 6;
+            tick(a, b);
+            assertEquals(health == 10 ? 10 : 9, b.health);
+            assertEquals(health == 10 ? 0 : 6, a.exhaustion);
+        }
     }
 }

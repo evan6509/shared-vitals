@@ -25,6 +25,10 @@ class Platform {
         }
     }
 
+    Vitals read(Player player) {
+        return Vitals.read(player);
+    }
+
     boolean owns(Player player) {
         return true;
     }

@@ -1,5 +1,6 @@
 package com.evanchubbuck.sharedvitals.mixin;
 
+import com.evanchubbuck.sharedvitals.LinkedHardcoreCompat;
 import com.evanchubbuck.sharedvitals.SharedVitalsState;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerPlayerGameMode;
@@ -17,7 +18,7 @@ public abstract class ServerPlayerGameModeMixin {
 
     @Inject(method = "changeGameModeForPlayer(Lnet/minecraft/world/level/GameType;)Z", at = @At("RETURN"))
     private void sharedVitals$updateMembership(GameType mode, CallbackInfoReturnable<Boolean> cir) {
-        if (cir.getReturnValueZ() && player.connection != null) {
+        if (cir.getReturnValueZ() && player.connection != null && LinkedHardcoreCompat.active()) {
             var server = player.level().getServer();
             if (server.getPlayerList().getPlayer(player.getUUID()) == player) SharedVitalsState.get(server).join(player);
         }

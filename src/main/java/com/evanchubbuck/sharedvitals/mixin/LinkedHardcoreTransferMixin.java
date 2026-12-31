@@ -1,5 +1,6 @@
 package com.evanchubbuck.sharedvitals.mixin;
 
+import com.evanchubbuck.sharedvitals.LinkedHardcoreCompat;
 import com.evanchubbuck.sharedvitals.SharedVitalsState;
 import net.minecraft.server.MinecraftServer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -14,6 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LinkedHardcoreTransferMixin {
     @Inject(method = {"waitForServer", "start"}, at = @At("HEAD"), remap = false)
     private void sharedVitals$prepareTransfer(MinecraftServer server, CallbackInfo ci) {
-        SharedVitalsState.get(server).prepareLinkedTransfer(server);
+        if (LinkedHardcoreCompat.active()) SharedVitalsState.get(server).prepareLinkedTransfer(server);
     }
 }

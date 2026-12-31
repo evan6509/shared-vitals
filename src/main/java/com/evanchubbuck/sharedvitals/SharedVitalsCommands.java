@@ -17,11 +17,12 @@ public final class SharedVitalsCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("sharedvitals")
-                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+                .requires(source -> LinkedHardcoreCompat.active() && source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
                 .executes(context -> status(context.getSource()))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
-                .then(Commands.literal("recoverstandalone").executes(context -> recoverStandalone(context.getSource())))
+                .then(Commands.literal("recoverstandalone").requires(source -> !LinkedHardcoreCompat.MULTIPLE).executes(context -> recoverStandalone(context.getSource())))
                 .then(Commands.literal("linkedhardcore")
+                        .requires(source -> !LinkedHardcoreCompat.MULTIPLE)
                         .executes(context -> status(context.getSource()))
                         .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(context ->
                                 configure(context.getSource(), BoolArgumentType.getBool(context, "enabled"))))));
@@ -37,7 +38,10 @@ public final class SharedVitalsCommands {
             throw error("This world's run has ended. Let Linked Hardcore finish the transfer before changing mode.");
         }
         try {
+            if (enabled) LinkedHardcoreCompat.deathApi();
             settings.setLinkedHardcore(enabled);
+        } catch (IllegalStateException failure) {
+            throw error(failure.getMessage());
         } catch (IOException failure) {
             LoggerFactory.getLogger(SharedVitalsMod.MOD_ID).error("Could not save Shared Vitals settings", failure);
             throw error("Could not save config/shared-vitals.json. The mode was not changed; check the server log.");

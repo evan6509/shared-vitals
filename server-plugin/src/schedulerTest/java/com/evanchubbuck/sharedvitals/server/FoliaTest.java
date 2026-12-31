@@ -155,4 +155,28 @@ class FoliaTest {
         assertEquals(14, a.state.health);
         assertEquals(14, b.state.health);
     }
+
+    @Test void pendingDeathSurvivesQuitAndReplacement() throws Exception {
+        var a = new User(west);
+        var b = new User(east);
+        a.tick();
+        b.tick();
+        west.submit(() -> a.state.die(sharing)).get();
+        east.submit(() -> sharing.quit(new org.bukkit.event.player.PlayerQuitEvent(b.state.player, (String) null))).get();
+        b.retire();
+        a.state.health = 20;
+        a.tick();
+        a.state.health = 13;
+        a.tick();
+        var replacement = new User(east);
+        replacement.state.id = b.state.id;
+        replacement.tick();
+        replacement.tick();
+        assertEquals(1, replacement.state.deaths);
+        replacement.state.health = 20;
+        replacement.tick();
+        a.tick();
+        assertEquals(13, a.state.health);
+        assertEquals(13, replacement.state.health);
+    }
 }
