@@ -92,17 +92,22 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public boolean contains(ServerPlayer player) {
-        return eligible(player) && members.get(player.getUUID()) == player;
+        return eligible(player) && members.get(player.getUUID()) == player && SharedVitalsSettings.sharingActive();
     }
 
     public boolean requiresSpectator(ServerPlayer player) {
         // A standalone death must never become a synthetic Linked Hardcore transfer, even
         // if integration starts before the first respawn or while someone is in the credits.
+        if (!SharedVitalsSettings.sharingActive()) return false;
         return waitingForTransfer || ((initialized && health <= 0 || pendingDeaths.contains(player.getUUID()))
-                && SharedVitalsSettings.get(player.level().getServer()).linkedHardcore());
+                && SharedVitalsSettings.linkedMode(player.level().getServer()));
     }
 
     public void join(ServerPlayer player) {
+        if (!SharedVitalsSettings.sharingActive()) {
+            leave(player);
+            return;
+        }
         if (requiresSpectator(player)) {
             // Source-world joins and proxy-requested respawns cannot start another run here.
             leave(player);
@@ -177,6 +182,10 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public void tick(MinecraftServer server) {
+        if (!SharedVitalsSettings.sharingActive()) {
+            if (!members.isEmpty()) new ArrayList<>(members.values()).forEach(this::leave);
+            return;
+        }
         effects.startTick();
         for (var member : new ArrayList<>(members.values())) {
             if (!eligible(member) || server.getPlayerList().getPlayer(member.getUUID()) != member) leave(member);
@@ -375,9 +384,9 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public void died(ServerPlayer player, DamageSource source) {
-        if (applying || waitingForTransfer) return;
+        if (applying || waitingForTransfer || !SharedVitalsSettings.sharingActive()) return;
         var server = player.level().getServer();
-        if (SharedVitalsSettings.get(server).linkedHardcore()) {
+        if (SharedVitalsSettings.linkedMode(server)) {
             // Linked Hardcore reports ANY player death. Preserve the original event and avoid
             // synthetic deaths/counter inflation while its proxy chooses the next world.
             prepareLinkedTransfer(server);
@@ -408,6 +417,7 @@ public final class SharedVitalsState extends SavedData {
 
     public void respawn(ServerPlayer oldPlayer, ServerPlayer newPlayer, boolean alive) {
         leave(oldPlayer);
+        if (!SharedVitalsSettings.sharingActive()) return;
         if (waitingForTransfer) {
             join(newPlayer);
             return;
@@ -477,7 +487,7 @@ public final class SharedVitalsState extends SavedData {
     }
 
     public void prepareLinkedTransfer(MinecraftServer server) {
-        if (!SharedVitalsSettings.get(server).linkedHardcore()) return;
+        if (!SharedVitalsSettings.linkedMode(server)) return;
         waitingForTransfer = true;
         health = 0;
         absorption = 0;

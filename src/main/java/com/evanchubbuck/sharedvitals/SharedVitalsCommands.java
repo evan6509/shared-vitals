@@ -28,6 +28,9 @@ public final class SharedVitalsCommands {
     }
 
     private static int configure(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
+        if (SharedVitalsSettings.proxyManaged()) {
+            throw error("Linked Hardcore controls this run. Use /linkedhardcore modifier on Velocity.");
+        }
         var server = source.getServer();
         var settings = SharedVitalsSettings.get(server);
         if (enabled && !SharedVitalsSettings.linkedHardcoreInstalled()) {
@@ -49,10 +52,12 @@ public final class SharedVitalsCommands {
 
     private static int status(CommandSourceStack source) {
         var server = source.getServer();
-        boolean enabled = SharedVitalsSettings.get(server).linkedHardcore();
+        boolean enabled = SharedVitalsSettings.linkedMode(server);
         var state = SharedVitalsState.get(server);
         String activity = "Shared health and hunger are active for survival/adventure players.";
-        if (state.waitingForTransfer()) {
+        if (SharedVitalsSettings.proxyManaged() && !enabled) {
+            activity = "Shared Vitals is inactive. Select sharedvitals on Velocity for a fresh run.";
+        } else if (state.waitingForTransfer()) {
             activity = enabled ? "This run has ended; waiting for Linked Hardcore's transfer."
                     : "This run has ended. Use /sharedvitals recoverstandalone to start a standalone pool in this world.";
         }
@@ -67,7 +72,7 @@ public final class SharedVitalsCommands {
     private static int recoverStandalone(CommandSourceStack source) throws CommandSyntaxException {
         var server = source.getServer();
         var state = SharedVitalsState.get(server);
-        if (SharedVitalsSettings.get(server).linkedHardcore()) {
+        if (SharedVitalsSettings.proxyManaged() || SharedVitalsSettings.get(server).linkedHardcore()) {
             throw error("Standalone recovery requires Linked Hardcore integration to be disabled.");
         }
         if (!state.waitingForTransfer()) throw error("This world has no ended Linked Hardcore run to recover.");

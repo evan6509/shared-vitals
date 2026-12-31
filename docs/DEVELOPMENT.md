@@ -93,8 +93,9 @@ instance and refreshes existing modifiers without restarting effects.
 Linked Hardcore coverage checks the opt-in command and permissions, configuration
 persistence/failure handling, original-death-only handling, totems, late arrivals,
 proxy respawns, ended-run persistence, fresh-world initialization, and migration
-of existing saved data. The mode is stored per backend in
-`config/shared-vitals.json`; the ended-run flag is stored with the world's pool.
+of existing saved data. On current companions the proxy chooses `sharedvitals`
+for the run. Older companions use the local option in `config/shared-vitals.json`.
+The ended-run flag is stored with the world's pool.
 For an ended backend being converted to standalone, stop it, disable integration
 in `config/shared-vitals.json`, and restart without the companion. An operator can
 then run `/sharedvitals recoverstandalone` to replace the ended pool with a fresh
@@ -102,8 +103,50 @@ standalone pool in the same world. Return intended participants to survival or
 adventure. The command is available only for an ended world with integration
 disabled.
 
-Supply a matching Linked Hardcore Fabric JAR to exercise the real wait and
-countdown hooks. Tests decode both `PLAYER_DIED` and `WORLD_PLAYER_DIED` and
+The [compatibility workflow](../.github/workflows/linked-hardcore.yml) tests two
+Linked Hardcore revisions on every Minecraft target.
+
+| Checkout | Linked Hardcore commit | Coverage |
+| --- | --- | --- |
+| `companion` | [`ee85187`](https://github.com/evan6509/linked-hardcore/commit/ee85187fdadc083777631da3a35f68ba47dd6fef) | Protocol 5 assignments, modifier selection and scoped transfers |
+| `legacy` | [`ebcc2c1`](https://github.com/evan6509/linked-hardcore/commit/ebcc2c180ee2ba038e4bb61f82958556d5b5bbe9) | Backend opt-in and the original countdown API |
+
+Run `./gradlew --max-workers=2 -Pminecraft_version=26.4.1 -Pmod_version=0.1.42 :fabric-mod:jar`
+in each checkout. Substitute your target throughout.
+
+### Proxy-selected runs
+
+Use the `companion` revision. Each case starts a fresh headless backend
+with a matching generation, run and assignment. Embedded players skip the network
+login query, so the fixture calls the companion's admission check before joining.
+The companion persists the first
+death, so the cases must start separately. `death` checks sharing, the original
+victim report and spectator respawn. `wait` and `direct` exercise both accepted
+transfer paths, stale requests, wrong tokens and the ready packet's UUID.
+`none` verifies that a saved local opt-in cannot enable sharing in another mode.
+
+```bash
+set -e
+target=26.4.1
+jar="/absolute/path/to/companion/fabric-mod/build/$target/libs/fabric-mod-mc$target-0.1.42.jar"
+report="out/mc$target/gametest-results.xml"
+gradle_args=(--no-daemon --max-workers=2 -Pminecraft_version="$target")
+if [[ "$target" == 26.2 ]]; then
+  jar=/absolute/path/to/companion/fabric-mod/build/libs/fabric-mod-0.1.42.jar
+  report=build/gametest-results.xml
+  gradle_args+=(-Pfabric_version=0.156.0+26.2)
+fi
+for scenario in death wait direct none; do
+  rm -f "$report"
+  ./gradlew "${gradle_args[@]}" -PlinkedHardcoreJar="$jar" -PlinkedScenario="$scenario" runGametest
+  python3 scripts/verify_gametest_report.py --scenario "$scenario" "$report"
+done
+```
+
+### Legacy companions
+
+Use the workflow's `legacy` revision for the original suite. Tests decode
+both `PLAYER_DIED` and `WORLD_PLAYER_DIED` and
 check for exactly one report naming the original victim, even after respawn.
 Use `--linked` when verifying this report. A standalone report omits the four
 companion tests and fails this stricter check. The suite covers command and
@@ -132,13 +175,13 @@ python3 scripts/verify_gametest_report.py --linked build/gametest-results.xml
 
 The companion JAR is a test runtime dependency only. The build checks its path
 and the integration tests require Fabric to load `linkedhardcore`.
-The optional transfer mixin targets Linked Hardcore's
-`TransferCountdown.waitForServer(MinecraftServer)` and
-`TransferCountdown.start(MinecraftServer)`. No protocol opcodes or proxy state
-files are modified.
+The optional transfer mixin runs at the calls to `spectateAll` in
+`TransferCountdown.waitForServer` and `start`. This covers both the legacy and
+UUID-scoped versions of `start` after the companion validates the request.
 
-For full deployment validation, install both mods on every backend, enable the
-mode through each backend console, and connect two real clients through Velocity.
+For full deployment validation, install both mods on every backend, select
+`sharedvitals` on Velocity (or enable the legacy mode on each backend), and
+connect two real clients through Velocity.
 Check one death count, spectator/countdown behavior, fresh-world health/food,
 reconnects during waiting, proxy/backend restart recovery, and a second death
 after rotating back to a reset backend. The companion GameTests exercise its
@@ -157,7 +200,7 @@ tests do not establish client behavior or compatibility with other mods.
 headless standalone GameTests, and verifies the gameplay report and installable JAR.
 
 CI and release builds both require `.github/workflows/linked-hardcore.yml`.
-It builds a pinned companion revision for 26.2, 26.3, 26.4, and 26.4.1 and
+It builds both pinned companion revisions for 26.2, 26.3, 26.4, and 26.4.1 and
 checks the linked GameTest reports in separate jobs with read-only permissions.
 
 `.github/workflows/release.yml` runs on pushes to `main` only. Once all targets

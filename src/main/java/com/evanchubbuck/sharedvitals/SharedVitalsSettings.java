@@ -7,6 +7,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -16,6 +17,7 @@ import java.util.WeakHashMap;
 /** Backend configuration lives outside the world so Linked Hardcore's executor preserves it. */
 public final class SharedVitalsSettings {
     private static final Map<MinecraftServer, SharedVitalsSettings> SERVERS = new WeakHashMap<>();
+    private static final Method MODIFIER_SELECTOR = findModifierSelector();
     private final Path file;
     private boolean linkedHardcore;
 
@@ -58,6 +60,36 @@ public final class SharedVitalsSettings {
 
     public static boolean linkedHardcoreInstalled() {
         return FabricLoader.getInstance().isModLoaded("linkedhardcore");
+    }
+
+    private static Method findModifierSelector() {
+        if (!linkedHardcoreInstalled()) return null;
+        try {
+            return Class.forName("dev.linkedhardcore.fabric.LinkedHardcoreMod", false,
+                    SharedVitalsSettings.class.getClassLoader()).getMethod("isModifierActive", String.class);
+        } catch (NoSuchMethodException legacy) {
+            return null; // Earlier companions use the backend's opt-in setting.
+        } catch (ClassNotFoundException error) {
+            throw new IllegalStateException("Cannot load the installed Linked Hardcore backend", error);
+        }
+    }
+
+    static boolean proxyManaged() {
+        return MODIFIER_SELECTOR != null;
+    }
+
+    // The method is stable, but the assignment may arrive after a standby server starts.
+    static boolean sharingActive() {
+        if (!proxyManaged()) return true;
+        try {
+            return (boolean) MODIFIER_SELECTOR.invoke(null, "sharedvitals");
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Cannot read Linked Hardcore's modifier assignment", error);
+        }
+    }
+
+    static boolean linkedMode(MinecraftServer server) {
+        return proxyManaged() ? sharingActive() : get(server).linkedHardcore();
     }
 
     public boolean linkedHardcore() {
